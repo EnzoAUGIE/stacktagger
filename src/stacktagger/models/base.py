@@ -18,10 +18,17 @@ LABELS_THRESHOLDS_FILE = "labels_thresholds.json"
 
 @runtime_checkable
 class TagModel(Protocol):
-    """A multi-label tag model: constructed as ``(labels, params, seed)``.
+    """A multi-label tag model.
+
+    Constructed as ``(labels, params, seed, *, context: ModelContext | None = None)``
+    (see ``stacktagger.models.context``); ``create_model`` always passes ``context`` by
+    keyword, ``load`` rebuilds the model without it.
 
     ``fit`` learns on Train and tunes everything (hyperparameters, early stopping and
-    per-tag ``thresholds``) on Val only. ``predict_proba`` returns shape ``(n, n_labels)``
+    per-tag ``thresholds``, from ``context.threshold_grid``) on Val only. It raises
+    ``ValueError`` before any work if ``context`` is ``None``. ``save`` writes everything
+    ``predict_proba`` needs (weights, labels, tuned thresholds) so that a model returned by
+    ``load`` predicts without any context. ``predict_proba`` returns shape ``(n, n_labels)``
     with values in [0, 1], and ``(0, n_labels)`` for an empty input.
     """
 
