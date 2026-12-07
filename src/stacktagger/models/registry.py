@@ -1,0 +1,67 @@
+"""Lazy model registry: ``name -> "module:Class"``, resolved with ``importlib`` on demand.
+
+Nothing heavy is imported at module load, so the CI (without the ``dl`` extra) can import it.
+"""
+
+from __future__ import annotations
+
+import importlib
+
+from stacktagger.config import Config
+from stacktagger.models.base import TagModel
+
+MODEL_REGISTRY: dict[str, str] = {
+    "naive": "stacktagger.models.naive:NaiveModel",
+    "tfidf_linear": "stacktagger.models.tfidf_linear:TfidfLinearModel",
+    "minilm_linear": "stacktagger.models.minilm_linear:MiniLMLinearModel",
+    "distilbert": "stacktagger.models.distilbert:DistilBertModel",
+}
+
+
+class UnknownModelError(KeyError):
+    """The requested model name is not declared in the registry."""
+
+
+class ModelUnavailableError(ImportError):
+    """The model is declared but its module or one of its dependencies is missing."""
+
+
+def available_models() -> list[str]:
+    """Registry keys, in declaration order."""
+    return list(MODEL_REGISTRY)
+
+
+def get_model_class(name: str) -> type[TagModel]:
+    """Import and return the class registered under ``name``.
+
+    Raises:
+        UnknownModelError: if ``name`` is not declared.
+        ModelUnavailableError: if the module or one of its dependencies cannot be imported.
+    """
+    if name not in MODEL_REGISTRY:
+        raise UnknownModelError(f"Unknown model {name!r}; valid names: {available_models()}")
+    module_name, _, class_name = MODEL_REGISTRY[name].partition(":")
+    try:
+        module = importlib.import_module(module_name)
+    except ImportError as exc:
+        raise ModelUnavailableError(
+            f"Model {name!r} is unavailable: cannot import {module_name!r} ({exc}). "
+            "It may not be implemented yet; deep learning models need `uv sync --extra dl`."
+        ) from exc
+    return getattr(module, class_name)
+
+
+def create_model(name: str, cfg: Config, labels: list[str]) -> TagModel:
+    """Instantiate ``name`` with its ``models.<name>`` config section and the global seed."""
+    cls = get_model_class(name)
+    return cls(labels, cfg.models[name], cfg.seed)  # type: ignore[call-arg]
+
+
+def load_model(name: str, cfg: Config) -> TagModel:
+    """Load a trained model from ``<models_dir>/<name>/``."""
+    path = cfg.paths.models_dir / name
+    if not path.is_dir():
+        raise FileNotFoundError(
+            f"{path} not found. Train it first with `make train-baseline` or `make train-bert`."
+        )
+    return get_model_class(name).load(path)

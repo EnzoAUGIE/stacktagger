@@ -10,12 +10,12 @@ htmlcov/
 *.egg-info/
 
 # Données / artefacts régénérables
-data/processed/
-models/
-mlruns/
-mlartifacts/
+/data/processed/
+/models/
+/mlruns/
+/mlartifacts/
 *.onnx
-logs/
+/logs/
 
 # Notebooks
 .ipynb_checkpoints/
