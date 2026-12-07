@@ -327,3 +327,42 @@ def test_real_encoder_gives_normalized_384_dimensional_embeddings(monkeypatch):
     embeddings = model._encode(["How to parse JSON in c#", "django ORM", "jquery ajax"])
     assert embeddings.shape == (3, 384)
     assert np.allclose(np.linalg.norm(embeddings, axis=1), 1.0, atol=1e-5)
+
+
+# --- limits and errors (added by QA) -------------------------------------------------------------
+
+
+def test_cache_is_rebuilt_when_its_metadata_file_is_missing(context):
+    _cache(context)
+    context.embeddings_path.with_suffix(".json").unlink()
+    encode = FakeEncoder()
+    _cache(context, encode=encode)
+    assert len(encode.calls) == 1
+    assert context.embeddings_path.with_suffix(".json").exists()
+
+
+def test_cache_keeps_unicode_titles_in_order(context):
+    titles = ["Ünïcödé django", "日本語 jquery", "☕ malloc", ""]
+    embeddings = _cache(context, titles=titles)
+    assert np.allclose(embeddings, FakeEncoder()(titles))
+    encode = FakeEncoder()
+    _cache(context, titles=titles, encode=encode)
+    assert encode.calls == []
+
+
+@pytest.mark.parametrize("call", ["predict_proba", "save"])
+def test_using_an_unfitted_model_is_rejected(tmp_path, call):
+    model = _model(LABELS)
+    args = {"predict_proba": (["title"],), "save": (tmp_path / "m3",)}[call]
+    with pytest.raises(ValueError, match="fitted"):
+        getattr(model, call)(*args)
+
+
+def test_load_rejects_inconsistent_labels_thresholds_file(context, data, tmp_path):
+    _fitted(context, data).save(tmp_path / "m3")
+    lt_path = tmp_path / "m3" / "labels_thresholds.json"
+    payload = json.loads(lt_path.read_text(encoding="utf-8"))
+    payload["thresholds"] = payload["thresholds"][:-1]
+    lt_path.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(ValueError, match="Inconsistent"):
+        MiniLMLinearModel.load(tmp_path / "m3")

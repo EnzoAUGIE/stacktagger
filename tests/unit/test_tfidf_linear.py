@@ -310,3 +310,57 @@ def test_fit_without_active_mlflow_run_logs_nothing(context, data):
     assert mlflow.active_run() is None
     _fitted(context, data)
     assert mlflow.active_run() is None
+
+
+# --- limits and errors (added by QA) -------------------------------------------------------------
+
+
+def test_unicode_and_punctuation_only_titles_get_valid_scores(context, data):
+    model = _fitted(context, data)
+    scores = model.predict_proba(["Ünïcödé 日本語 ☕", "...", "   ", "c#" * 500])
+    assert scores.shape == (4, len(LABELS))
+    assert np.isfinite(scores).all()
+    assert ((scores >= 0) & (scores <= 1)).all()
+
+
+def test_tag_without_positive_in_val_gets_the_default_threshold(context, data):
+    X_train, Y_train, X_val, Y_val = data
+    Y_val = Y_val.copy()
+    Y_val[:, 1] = 0
+    model = TfidfLinearModel(LABELS, _params(), seed=0, context=context)
+    model.fit(X_train, Y_train, X_val, Y_val)
+    assert model.thresholds[1] == context.default_threshold
+
+
+@pytest.mark.parametrize("call", ["predict_proba", "top_features", "save"])
+def test_using_an_unfitted_model_is_rejected(tmp_path, call):
+    model = TfidfLinearModel(LABELS, _params(), seed=0)
+    args = {"predict_proba": (["title"],), "top_features": (), "save": (tmp_path / "m1",)}[call]
+    with pytest.raises(ValueError, match="fitted"):
+        getattr(model, call)(*args)
+
+
+def test_search_without_candidates_is_rejected(context, data):
+    X_train, Y_train, X_val, Y_val = data
+    features = tfidf_linear.build_features(_params())
+    with pytest.raises(ValueError, match="at least one candidate"):
+        tfidf_linear.search_linear_head(
+            features.fit_transform(X_train),
+            Y_train,
+            features.transform(X_val),
+            Y_val,
+            [],
+            _params(),
+            np.asarray(context.threshold_grid),
+            context.default_threshold,
+        )
+
+
+def test_load_rejects_inconsistent_labels_thresholds_file(context, data, tmp_path):
+    _fitted(context, data).save(tmp_path / "m1")
+    lt_path = tmp_path / "m1" / "labels_thresholds.json"
+    payload = json.loads(lt_path.read_text(encoding="utf-8"))
+    payload["labels"] = [*payload["labels"], "extra"]
+    lt_path.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(ValueError, match="Inconsistent"):
+        TfidfLinearModel.load(tmp_path / "m1")

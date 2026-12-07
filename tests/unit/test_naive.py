@@ -185,3 +185,28 @@ def test_train_model_trains_naive_through_the_registry(tmp_project):
     saved = json.loads((model_dir / "naive.json").read_text(encoding="utf-8"))
     assert saved["params"] == tmp_project.models["naive"]
     assert 0.0 <= meta["val"]["classification"]["micro_f1"] <= 1.0
+
+
+# --- limits and errors (added by QA) -------------------------------------------------------------
+
+
+@pytest.mark.parametrize("title", ["", "!!! ??? ...", "   ", "Ünïcödé 日本語 ☕"])
+def test_titles_without_any_tag_name_score_the_train_priors(context, title):
+    model = _fitted(context)
+    expected = np.array([0.2, 0.1, 0.2, 0.1, 0.1, 0.1, 0.2, 0.1])
+    assert np.allclose(model.predict_proba([title])[0], expected)
+
+
+def test_save_before_fit_is_rejected(tmp_path):
+    with pytest.raises(ValueError, match="fitted"):
+        NaiveModel(LABELS, PARAMS, seed=0).save(tmp_path / "naive")
+
+
+def test_load_rejects_inconsistent_labels_thresholds_file(context, tmp_path):
+    _fitted(context).save(tmp_path / "naive")
+    lt_path = tmp_path / "naive" / "labels_thresholds.json"
+    payload = json.loads(lt_path.read_text(encoding="utf-8"))
+    payload["thresholds"] = payload["thresholds"][:-1]
+    lt_path.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(ValueError, match="Inconsistent"):
+        NaiveModel.load(tmp_path / "naive")
