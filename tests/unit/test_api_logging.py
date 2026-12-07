@@ -5,12 +5,14 @@ from __future__ import annotations
 import io
 import json
 import logging
+import logging.config
 import sys
 
 import pytest
+import uvicorn
 
 from stacktagger.api import logging as api_logging
-from stacktagger.api.logging import JsonFormatter, configure_json_logging
+from stacktagger.api.logging import UVICORN_LOGGERS, JsonFormatter, configure_json_logging
 
 
 def _record(**extra) -> logging.LogRecord:
@@ -79,3 +81,31 @@ def test_configured_logging_writes_json_lines(restore_root_logger, monkeypatch):
     payload = json.loads(stream.getvalue().strip().splitlines()[-1])
     assert payload["message"] == "hello"
     assert payload["path"] == "/health"
+
+
+@pytest.fixture
+def restore_uvicorn_loggers(restore_root_logger):
+    saved = {
+        name: (list(logging.getLogger(name).handlers), logging.getLogger(name).propagate)
+        for name in UVICORN_LOGGERS
+    }
+    yield
+    for name, (handlers, propagate) in saved.items():
+        logging.getLogger(name).handlers[:] = handlers
+        logging.getLogger(name).propagate = propagate
+
+
+def test_uvicorn_loggers_emit_json_even_after_uvicorn_default_config(
+    restore_uvicorn_loggers, monkeypatch
+):
+    logging.config.dictConfig(uvicorn.config.LOGGING_CONFIG)  # text handlers, no propagation
+    stream = io.StringIO()
+    monkeypatch.setattr(api_logging.sys, "stderr", stream)
+
+    configure_json_logging("INFO")
+    logging.getLogger("uvicorn.error").info("Application startup complete.")
+
+    [line] = stream.getvalue().strip().splitlines()
+    payload = json.loads(line)
+    assert payload["logger"] == "uvicorn.error"
+    assert payload["message"] == "Application startup complete."

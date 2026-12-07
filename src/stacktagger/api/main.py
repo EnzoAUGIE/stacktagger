@@ -36,7 +36,8 @@ from stacktagger.api.schemas import (
 from stacktagger.config import load_config
 from stacktagger.models.registry import UnknownModelError
 
-logger = logging.getLogger(__name__)
+# Not ``__name__``: it is "__main__" under ``python -m stacktagger.api.main``.
+logger = logging.getLogger("stacktagger.api.main")
 
 
 def _service(request: Request) -> TaggingService:
@@ -120,11 +121,20 @@ def create_app(service: TaggingService | None = None) -> FastAPI:
 
 
 def main() -> int:
-    """Serve the API on the host and port of ``serving.yaml``."""
+    """Serve the API on the host and port of ``serving.yaml``.
+
+    Logging stays ours (JSON): no uvicorn ``log_config``, and no uvicorn access log since the
+    middleware already emits one ``request`` event per HTTP request.
+    """
     serving = load_serving_config(load_config())
     configure_json_logging(serving.log_level)
     uvicorn.run(
-        create_app(), host=serving.host, port=serving.port, log_level=serving.log_level.lower()
+        create_app(),
+        host=serving.host,
+        port=serving.port,
+        log_level=serving.log_level.lower(),
+        log_config=None,
+        access_log=False,
     )
     return 0
 

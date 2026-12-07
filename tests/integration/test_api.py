@@ -6,11 +6,13 @@ Seam: ``create_app(service)`` + ``TestClient``.
 from __future__ import annotations
 
 import logging
+import runpy
 import shutil
 from pathlib import Path
 
 import numpy as np
 import pytest
+import uvicorn
 import yaml
 from fastapi.testclient import TestClient
 
@@ -244,3 +246,30 @@ def test_main_runs_uvicorn_with_the_host_and_port_of_serving_yaml(configured_pro
     assert app.title == "StackTagger API"
     assert kwargs["host"] == serving["host"]
     assert kwargs["port"] == serving["port"]
+
+
+def test_main_hands_logging_to_our_json_config_without_uvicorn_access_log(
+    configured_project, monkeypatch
+):
+    calls = []
+    monkeypatch.setattr(api_main.uvicorn, "run", lambda app, **kw: calls.append(kw))
+
+    api_main.main()
+
+    [kwargs] = calls
+    assert kwargs["log_config"] is None  # no text handlers from uvicorn's default config
+    assert kwargs["access_log"] is False  # the middleware already logs the `request` event
+
+
+@pytest.mark.filterwarnings("ignore::RuntimeWarning")  # runpy: module already imported
+def test_request_logger_has_a_stable_name_under_python_m(configured_project, monkeypatch, caplog):
+    apps = []
+    monkeypatch.setattr(uvicorn, "run", lambda app, **kw: apps.append(app))
+
+    with pytest.raises(SystemExit):
+        runpy.run_module("stacktagger.api.main", run_name="__main__")
+
+    with TestClient(apps[0]) as client, caplog.at_level(logging.INFO):
+        client.get("/health")
+    [record] = [r for r in caplog.records if getattr(r, "event", None) == "request"]
+    assert record.name == "stacktagger.api.main"

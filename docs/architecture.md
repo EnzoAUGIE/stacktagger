@@ -389,7 +389,7 @@ Codes HTTP :
 
 Repli du modèle par défaut : sans `model`, `/predict` utilise `default_model` ; s'il n'est pas chargé, le premier modèle chargé dans l'ordre de `serving.yaml` (en pratique `tfidf_linear`). Le champ `model` de la réponse indique toujours le modèle réellement utilisé. `above_threshold` applique `metrics.apply_thresholds` (`score >= seuil`) ; la Suggestion n'est jamais vide, même quand aucun tag n'atteint son seuil.
 
-Logs : une ligne JSON par enregistrement (`api.logging.JsonFormatter` : `ts`, `level`, `logger`, `message` et les champs `event`, `path`, `method`, `status_code`, `duration_ms`, `model`, `latency_ms`, `tags`, `title`), avec un événement `request` par requête HTTP et un événement `prediction` par Suggestion.
+Logs : une ligne JSON par enregistrement (`api.logging.JsonFormatter` : `ts`, `level`, `logger`, `message` et les champs `event`, `path`, `method`, `status_code`, `duration_ms`, `model`, `latency_ms`, `tags`, `title`), avec un événement `request` par requête HTTP et un événement `prediction` par Suggestion. Les loggers d'uvicorn passent par le même handler JSON (`uvicorn.run(..., log_config=None, access_log=False)`) : pas de ligne texte, et pas d'access log uvicorn puisque le middleware émet déjà l'événement `request` (logger `stacktagger.api.main`).
 
 ### Procédure après le merge (Enzo)
 
