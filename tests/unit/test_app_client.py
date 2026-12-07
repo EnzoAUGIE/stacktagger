@@ -99,6 +99,24 @@ def test_unreachable_api_raises_api_unavailable_with_start_hints(exc):
         assert "docker compose up" in str(info.value)
 
 
+@pytest.mark.parametrize(
+    "exc",
+    [
+        requests.exceptions.InvalidSchema("No connection adapters were found for 'localhost:8000'"),
+        requests.exceptions.InvalidURL("Invalid URL 'http:///health': No host supplied"),
+        requests.RequestException("anything else"),
+    ],
+)
+def test_invalid_api_url_raises_api_unavailable_naming_the_url(exc):
+    client = ApiClient("localhost:8000", session=FakeSession.failing(exc))
+    for call in (client.health, lambda: client.compare("title", 3), lambda: client.similar("t", 1)):
+        with pytest.raises(ApiUnavailableError) as info:
+            call()
+        assert "localhost:8000" in str(info.value)
+        assert "make serve" in str(info.value)
+        assert "docker compose up" in str(info.value)
+
+
 def test_404_becomes_api_error_with_its_detail():
     session = FakeSession({("POST", "/similar"): FakeResponse(404, {"detail": "unknown model"})})
     with pytest.raises(ApiError) as info:

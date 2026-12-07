@@ -1,8 +1,8 @@
 """HTTP client of the Streamlit demo (T11): talks to the FastAPI service only.
 
 Hides HTTP, timeouts, error mapping and JSON parsing behind ``ApiClient``. Only two
-exceptions ever leave it: ``ApiUnavailableError`` (connection refused, timeout) and
-``ApiError`` (non-2xx status or unexpected payload).
+exceptions ever leave it: ``ApiUnavailableError`` (connection refused, timeout, invalid
+``API_URL``) and ``ApiError`` (non-2xx status or unexpected payload).
 
 Import constraint: this module runs in the light demo image (no torch, no pydantic, no yaml),
 so it only imports the standard library and ``requests``. ``API_URL`` is read from the
@@ -81,7 +81,7 @@ class HealthStatus:
 
 
 class ApiUnavailableError(Exception):
-    """The API cannot be reached (connection refused or timeout)."""
+    """The API cannot be reached (connection refused, timeout or invalid URL)."""
 
 
 class ApiError(Exception):
@@ -122,7 +122,9 @@ class ApiClient:
                 response = self._session.get(url, timeout=timeout)
             else:
                 response = self._session.post(url, json=body, timeout=timeout)
-        except (requests.ConnectionError, requests.Timeout) as exc:
+        except requests.RequestException as exc:
+            # Connection refused, timeout, but also a malformed API_URL (InvalidSchema,
+            # InvalidURL): the demo must show a clear message, never a traceback.
             raise ApiUnavailableError(
                 f"API injoignable à {self.base_url}. Démarrez-la avec : {START_HINT}."
             ) from exc

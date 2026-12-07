@@ -129,6 +129,21 @@ def test_stopped_api_shows_how_to_start_it_without_traceback(monkeypatch, report
     assert "docker compose up" in _texts(at.main.error)
 
 
+def test_api_url_without_scheme_shows_unreachable_without_traceback(monkeypatch, reports):
+    monkeypatch.setenv("API_URL", "localhost:8000")
+    monkeypatch.setenv("REPORTS_DIR", str(reports))
+
+    at = AppTest.from_file(str(APP), default_timeout=30).run()
+
+    assert not at.exception
+    assert "API injoignable à localhost:8000" in _texts(at.sidebar.error)
+
+    at = _suggest(at)
+
+    assert not at.exception
+    assert "API injoignable" in _texts(at.main.error)
+
+
 def test_degraded_api_shows_status_and_reasons(monkeypatch, reports):
     at = _app(monkeypatch, FakeSession.healthy(HEALTH_DEGRADED), reports)
 
