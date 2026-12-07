@@ -145,7 +145,7 @@ Chaque modèle a été réglé sur la Val (seuils, hyperparamètres, arrêt anti
 
 - **Qualité** : statistiquement à égalité. Les IC95 du micro-F1 se recouvrent ([0.589, 0.644] pour minilm_linear, [0.590, 0.655] pour tfidf_linear). **tfidf_linear est légèrement devant en micro-F1** (0.621 contre 0.616, écart 0.005) et en macro-F1 (0.613 contre 0.601) : on le dit, mais cet écart n'est pas significatif.
 - **Classement** (ce que voit l'utilisateur) : P@1 0.698 contre 0.662, R@3 0.807 contre 0.725, à l'avantage de minilm_linear. Le premier tag suggéré est plus souvent juste, et les 3 premiers couvrent davantage les vrais tags.
-- **Latence** : minilm_linear est ×7.7 plus rapide en p50 sur 1 titre (5.55 ms contre 42.5 ms, sur CPU). Réserve, à confirmer : cette latence de tfidf_linear n'est pas expliquée ; une hypothèse non mesurée est le coût de parallélisation de `n_jobs: -1` (`configs/config.yaml`) autour du classifieur retenu (`linear_svc_calibrated`, model card), payé à chaque appel. Le départage repose d'abord sur le classement ; la latence ne vient qu'ensuite.
+- **Latence** : minilm_linear est ×7.7 plus rapide en p50 sur 1 titre (5.55 ms contre 42.5 ms, sur CPU). Cause structurelle : la tête de tfidf_linear (classifieur retenu `linear_svc_calibrated`) contient, pour chacun des 30 tags, un `CalibratedClassifierCV` (un classifieur calibré par pli de validation croisée), tous évalués séquentiellement à chaque appel ; `n_jobs` n'agit que sur l'ajustement (`fit`), pas sur la prédiction. Le départage repose d'abord sur le classement ; la latence ne vient qu'ensuite.
 - **Taille** : minilm_linear est ×2.2 plus volumineux (91.9 Mo contre 41.5 Mo), dont 91.8 Mo pour l'encodeur pré-entraîné embarqué. C'est le compromis assumé.
 - **Coût** (qualitatif) : les deux tournent sur CPU, sans GPU, dans la même image Docker. minilm_linear dépend d'un encodeur pré-entraîné à embarquer et à suivre ; tfidf_linear n'a besoin que de scikit-learn et s'entraîne en 9.7 s sur CPU, ce qui en fait un bon repli. DistilBERT coûte le plus cher (269 Mo, 811.8 s d'entraînement sur GPU Apple pour les 3 seeds, 108 ms pour un batch de 32 sur CPU) pour un micro-F1 Test plus bas. <!-- source: reports/comparison.md#test-results -->
 
@@ -199,7 +199,7 @@ Contrôle : micro-F1 recalculés depuis les modèles sauvegardés identiques aux
 - **Titres journalisés en clair** : chaque Suggestion écrit le champ `title` dans les logs JSON de l'API.
 - **Code de sortie 143 à l'arrêt** (`docker stop`) : uvicorn relève le SIGTERM après un arrêt propre ; la CI accepte 0 ou 143, à condition que la ligne `Application shutdown complete` soit présente.
 - **Couverture** : `fail_under = 80` (`pyproject.toml`) fait échouer un `pytest --cov` lancé sur un seul fichier ; ajouter `--cov-fail-under=0` dans ce cas.
-- **Latence de tfidf_linear** (42.5 ms en p50) non expliquée : une hypothèse à vérifier est le coût de parallélisation de `n_jobs: -1` à chaque appel. <!-- source: reports/comparison.md#test-results -->
+- **Latence de tfidf_linear** (42.5 ms en p50) : coût inhérent au classifieur retenu, dont la tête évalue séquentiellement, pour chacun des 30 tags, un `CalibratedClassifierCV` (un classifieur calibré par pli de validation croisée) ; `n_jobs` n'y est pour rien. Piste : `CalibratedClassifierCV(ensemble=False)` ou moins de plis, à réévaluer sur la Val. <!-- source: reports/comparison.md#test-results ; reports/comparison.md#recommendation -->
 
 Les points non bloquants relevés en revue sont suivis dans l'[issue #25](https://github.com/EnzoAUGIE/stacktagger/issues/25).
 

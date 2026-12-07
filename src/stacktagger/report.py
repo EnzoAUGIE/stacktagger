@@ -39,6 +39,8 @@ logger = logging.getLogger(__name__)
 
 SCHEMA_VERSION = 1
 HISTORY_FILE = "history.json"  # == models.distilbert.HISTORY_FILE (not imported: it pulls torch)
+SEARCH_RESULTS_FILE = "search_results.json"  # == models.tfidf_linear.SEARCH_RESULTS_FILE
+CALIBRATED_CLASSIFIER = "linear_svc_calibrated"  # OvR head of CalibratedClassifierCV per tag
 CURVES_MODEL = "distilbert"  # registry key whose training curves and seeds are reported
 BASELINE_MODEL = "naive"  # M0: no hyperparameter search, gives the Val/Test sampling noise
 ENCODER_SUBDIR = "encoder"  # pretrained encoder embedded in models/<name>/ (minilm_linear)
@@ -71,6 +73,7 @@ class ReportSources:
     val_candidates: dict[str, int]  # configurations compared on Val, per model
     val_epochs: int | None  # DistilBERT epochs evaluated on Val by early stopping
     encoder_size_mb: dict[str, float]  # size of models/<m>/encoder/ when present locally
+    retained_classifier: dict[str, str]  # models/<m>/search_results.json best.classifier
     config_facts: dict[str, Any]  # DistilBERT params, latency protocol, paths (from cfg)
     warnings: tuple[str, ...]  # consistency problems, shown in the report
 
@@ -262,6 +265,17 @@ def _encoder_sizes(cfg: Config, test: dict[str, Any]) -> dict[str, float]:
     return sizes
 
 
+def _retained_classifiers(cfg: Config, test: dict[str, Any], warnings: list[str]) -> dict[str, str]:
+    """Classifier retained by the Val search, for the models whose local artefact has one."""
+    retained: dict[str, str] = {}
+    for name in test:
+        data = _read_json(cfg.paths.models_dir / name / SEARCH_RESULTS_FILE, cfg.root, warnings)
+        best = data.get("best") if isinstance(data, dict) else None
+        if isinstance(best, dict) and isinstance(best.get("classifier"), str):
+            retained[name] = best["classifier"]
+    return retained
+
+
 def _config_facts(cfg: Config) -> dict[str, Any]:
     latency = cfg.evaluation.latency
     return {
@@ -274,9 +288,6 @@ def _config_facts(cfg: Config) -> dict[str, Any]:
             }
             for name, params in cfg.models.items()
             if isinstance(params.get("search"), dict)
-        },
-        "n_jobs": {
-            name: params["n_jobs"] for name, params in cfg.models.items() if "n_jobs" in params
         },
         "latency": {
             "n_warmup": latency.n_warmup,
@@ -317,6 +328,7 @@ def load_sources(cfg: Config) -> ReportSources:
         val_candidates=_val_candidates(cfg, experiments),
         val_epochs=_evaluated_epochs(history, val, cfg.models.get(CURVES_MODEL, {})),
         encoder_size_mb=_encoder_sizes(cfg, test),
+        retained_classifier=_retained_classifiers(cfg, test, warnings),
         config_facts=_config_facts(cfg),
         warnings=tuple(warnings),
     )
@@ -1099,7 +1111,7 @@ def _ranking_argument(f: RecommendationFacts) -> str:
     return _verified(False, f"{text} {rec} n'est pas devant en {_join(behind)}.")
 
 
-def _latency_argument(f: RecommendationFacts, n_jobs: dict[str, Any]) -> str:
+def _latency_argument(f: RecommendationFacts, sources: ReportSources) -> str:
     rec, fb = f.recommended, f.fallback
     values = (
         f"p50 sur 1 titre : {_fmt(f.latency[rec], '.3g')} ms pour {rec}, "
@@ -1107,14 +1119,19 @@ def _latency_argument(f: RecommendationFacts, n_jobs: dict[str, Any]) -> str:
     )
     if f.faster == rec and f.latency_ratio is not None:
         text = f"(c) Latence : {rec} est ×{f.latency_ratio:.1f} plus rapide ({values})."
-        if n_jobs.get(fb) not in (None, 1):
+        if sources.retained_classifier.get(fb) == CALIBRATED_CLASSIFIER:
+            n_tags = len(sources.test[fb].get("labels") or [])
             text += (
-                f" Réserve, à confirmer : {fb} est configuré avec `n_jobs: {n_jobs[fb]}` "
-                f"(`configs/config.yaml`, `models.{fb}`) ; le coût de parallélisation payé à "
-                "chaque appel n'est pas mesuré et peut expliquer une partie de sa latence. Le "
-                "départage repose d'abord sur le classement (b), la latence ne vient qu'ensuite."
+                f" Cause structurelle : la tête de {fb} (classifieur retenu "
+                f"`{CALIBRATED_CLASSIFIER}`, `models/{fb}/{SEARCH_RESULTS_FILE}`) contient, "
+                f"pour chacun des {n_tags} tags, un `CalibratedClassifierCV` (un classifieur "
+                "calibré par pli de validation croisée), tous évalués séquentiellement à chaque "
+                "appel ; `n_jobs` n'agit que sur l'ajustement (`fit`), pas sur la prédiction."
             )
-        return text
+        return (
+            f"{text} Le départage repose d'abord sur le classement (b), la latence ne vient "
+            "qu'ensuite."
+        )
     return _verified(False, f"(c) Latence : {rec} n'est pas plus rapide ({values}).")
 
 
@@ -1178,7 +1195,7 @@ def _section_recommendation(sources: ReportSources) -> list[str]:
         "",
         f"- {_quality_argument(f)}",
         f"- {_ranking_argument(f)}",
-        f"- {_latency_argument(f, sources.config_facts['n_jobs'])}",
+        f"- {_latency_argument(f, sources)}",
         f"- {_size_argument(f, sources.encoder_size_mb.get(rec))}",
         "",
         conclusion,

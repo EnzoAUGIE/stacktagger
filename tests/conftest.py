@@ -80,7 +80,8 @@ def report_project(tmp_project: Config) -> Config:
     """``tmp_project`` with the hand-written report JSON (``tests/fixtures/reports``).
 
     Copies the 4 Test reports, ``val_metrics``, ``similarity``, ``error_analysis``,
-    ``distilbert_experiments``, the DistilBERT history (``models/distilbert/history.json``)
+    ``distilbert_experiments``, the DistilBERT history (``models/distilbert/history.json``),
+    the tfidf_linear search results (``models/tfidf_linear/search_results.json``)
     and the real ``serving.yaml``. ``data/processed/`` is not built.
     """
     paths = tmp_project.paths
@@ -91,6 +92,10 @@ def report_project(tmp_project: Config) -> Config:
         ("error_analysis.json", paths.error_analysis),
         ("distilbert_experiments.json", paths.distilbert_experiments),
         ("distilbert_history.json", paths.models_dir / "distilbert" / "history.json"),
+        (
+            "tfidf_linear_search_results.json",
+            paths.models_dir / "tfidf_linear" / "search_results.json",
+        ),
     ):
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(REPORT_FIXTURES / name, target)

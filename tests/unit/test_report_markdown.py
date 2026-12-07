@@ -261,13 +261,58 @@ def test_recommendation_does_not_compare_training_times(sources, figures, report
     assert "entraînement" not in block
 
 
-def test_latency_argument_carries_the_parallelism_reserve(sources, figures, report_path):
+def _latency_line(sources, figures, report_path) -> str:
     block = _block(_render(sources, figures, report_path), "recommendation")
-    latency = next(line for line in block.splitlines() if line.startswith("- (c)"))
+    return next(line for line in block.splitlines() if line.startswith("- (c)"))
+
+
+def test_latency_argument_never_blames_n_jobs(sources, figures, report_path):
+    # OneVsRestClassifier.predict_proba does not parallelise: n_jobs only affects fit.
+    latency = _latency_line(sources, figures, report_path)
+    assert "n_jobs: -1" not in latency
+    assert "parallélisation" not in latency
+    assert latency.count("n_jobs") == latency.count("`n_jobs` n'agit que sur l'ajustement (`fit`)")
+
+
+def test_ovr_predict_proba_does_not_parallelise(monkeypatch):
+    # Ground truth behind the test above: a calibrated OvR head with n_jobs=-1 never goes
+    # through joblib.Parallel at prediction time, so n_jobs cannot explain the latency.
+    import numpy as np
+    from sklearn import multiclass
+    from sklearn.calibration import CalibratedClassifierCV
+    from sklearn.svm import LinearSVC
+
+    rng = np.random.default_rng(0)
+    X = rng.normal(size=(40, 4))
+    Y = np.column_stack([X[:, 0] > 0, X[:, 1] > 0]).astype(int)
+    head = multiclass.OneVsRestClassifier(CalibratedClassifierCV(LinearSVC()), n_jobs=-1)
+    head.fit(X, Y)
+
+    def _no_parallel(*args, **kwargs):
+        raise AssertionError("joblib.Parallel used at prediction time")
+
+    monkeypatch.setattr(multiclass, "Parallel", _no_parallel)
+    assert head.predict_proba(X[:3]).shape == (3, 2)
+
+
+def test_latency_argument_explains_the_calibrated_head(sources, figures, report_path):
+    latency = _latency_line(sources, figures, report_path)
     assert "plus rapide" in latency
-    assert "`n_jobs: -1`" in latency  # configs/config.yaml, models.tfidf_linear
-    assert "à confirmer" in latency
+    # tfidf_linear fixture: 3 labels, retained classifier linear_svc_calibrated.
+    assert "pour chacun des 3 tags, un `CalibratedClassifierCV`" in latency
+    assert "un classifieur calibré par pli de validation croisée" in latency
+    assert "séquentiellement" in latency
     assert "repose d'abord sur le classement" in latency
+
+
+def test_latency_argument_without_retained_calibrated_head_gives_no_cause(
+    sources, figures, report_path
+):
+    sources = dataclasses.replace(sources, retained_classifier={})
+    latency = _latency_line(sources, figures, report_path)
+    assert "plus rapide" in latency
+    assert "CalibratedClassifierCV" not in latency
+    assert "n_jobs" not in latency
 
 
 def test_val_choices_count_distilbert_configurations_not_epochs(sources, figures, report_path):

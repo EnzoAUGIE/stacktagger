@@ -60,7 +60,7 @@ Non-régression : le job CI `regression` reconstruit le split depuis `data/raw/`
 
 - **Formes de surface** : le modèle ne voit que des mots et des morceaux de mots. Un titre qui décrit un problème sans nommer la technologie, ou avec un synonyme absent du Train, est mal étiqueté. Les n-grammes de caractères compensent en partie (variantes comme `c++11`).
 - **Prédictions vides** : aucun tag proposé pour 23.9 % des questions du Test (toutes en portent au moins un). <!-- source: reports/error_analysis.json#empty_prediction_rate.tfidf_linear (0.2393…, en pourcentage à 1 décimale) -->
-- **Latence** : 42.5 ms en p50 pour 1 titre, plus lente que `minilm_linear` (5.55 ms). <!-- source: reports/comparison.md#test-results --> La cause n'est pas mesurée ; une hypothèse à vérifier est le coût de parallélisation de `n_jobs: -1` à chaque appel.
+- **Latence** : 42.5 ms en p50 pour 1 titre, plus lente que `minilm_linear` (5.55 ms). <!-- source: reports/comparison.md#test-results --> Cause structurelle : la tête du classifieur retenu (`linear_svc_calibrated`) contient, pour chacun des 30 tags, un `CalibratedClassifierCV` (un classifieur calibré par pli de validation croisée), tous évalués séquentiellement à chaque appel ; `n_jobs` n'agit que sur l'ajustement (`fit`), pas sur la prédiction. <!-- source: reports/comparison.md#recommendation --> Piste : `CalibratedClassifierCV(ensemble=False)` ou moins de plis, à réévaluer sur la Val.
 - **Artefact pickle** : `pipeline.joblib` est chargé par `joblib.load`, donc par pickle. C'est acceptable pour des artefacts produits localement, mais il ne faut jamais charger un `.joblib` d'origine inconnue (point noté dans l'issue #25).
 
 ## Biais
