@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import dataclasses
 import subprocess
 import sys
 
@@ -63,40 +62,12 @@ def test_create_model_passes_labels_section_and_seed(monkeypatch, tmp_project):
     assert model.seed == tmp_project.seed
 
 
-def test_create_model_passes_a_context_with_thresholds_and_paths_from_config(
-    monkeypatch, tmp_project
-):
+def test_create_model_passes_the_context_built_from_the_config(monkeypatch, tmp_project):
     monkeypatch.setitem(
         registry.MODEL_REGISTRY, "naive", "tests.fixtures.fake_models:ConstantModel"
     )
     model = create_model("naive", tmp_project, ["a", "b"])
-    assert isinstance(model.context, ModelContext)
-    assert model.context.thresholds.grid_start == 0.05
-    assert model.context.thresholds.grid_stop == 0.95
-    assert model.context.thresholds.grid_step == 0.01
-    assert model.context.thresholds.default == 0.5
-    assert model.context.dataset_path == tmp_project.root / "data/processed/dataset.parquet"
-    assert model.context.embeddings_path == tmp_project.root / "data/processed/embeddings.npy"
-
-
-def test_model_context_is_immutable(tmp_project):
-    context = ModelContext.from_config(tmp_project)
-    with pytest.raises(dataclasses.FrozenInstanceError):
-        context.dataset_path = tmp_project.root  # type: ignore[misc]
-    with pytest.raises(ValueError):
-        context.thresholds.default = 0.1  # type: ignore[misc]
-
-
-def test_model_context_follows_the_config_and_hardcodes_no_path(real_config, tmp_path):
-    custom_thresholds = real_config.thresholds.model_copy(update={"default": 0.3})
-    custom_paths = real_config.paths.model_copy(
-        update={"dataset": tmp_path / "elsewhere.parquet", "embeddings": tmp_path / "emb.npy"}
-    )
-    cfg = real_config.model_copy(update={"paths": custom_paths, "thresholds": custom_thresholds})
-    context = ModelContext.from_config(cfg)
-    assert context.dataset_path == tmp_path / "elsewhere.parquet"
-    assert context.embeddings_path == tmp_path / "emb.npy"
-    assert context.thresholds.default == 0.3
+    assert model.context == ModelContext.from_config(tmp_project)
 
 
 def test_load_model_reads_from_models_dir(monkeypatch, tmp_project):

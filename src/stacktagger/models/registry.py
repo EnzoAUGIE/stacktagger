@@ -67,6 +67,7 @@ def create_model(name: str, cfg: Config, labels: list[str]) -> TagModel:
     """
     cls = get_model_class(name)
     context = ModelContext.from_config(cfg)
+    # The TagModel Protocol cannot declare __init__, so type checkers see `object.__init__` here.
     return cls(labels, cfg.models[name], cfg.seed, context=context)  # type: ignore[call-arg]
 
 
