@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := help
 .PHONY: help setup setup-extra data train-baseline train-bert index evaluate val-summary all mlflow serve app \
-	test test-slow cov lint format docker export-onnx
+	test test-slow cov lint format docker docker-down docker-logs export-onnx
 
 help: ## Liste les cibles disponibles
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-16s %s\n", $$1, $$2}'
@@ -57,8 +57,14 @@ lint: ## Ruff check + format --check
 format: ## Formate et corrige avec ruff
 	uv run ruff format . && uv run ruff check --fix .
 
-docker: ## docker compose up --build (T12)
-	@echo "Pas encore implémenté (T12)"; exit 1
+docker: ## API (:8000) + démo (:8501) en conteneurs (T12, docs/deployment.md)
+	docker compose up --build
+
+docker-down: ## Arrête et supprime les conteneurs (T12)
+	docker compose down
+
+docker-logs: ## Suit les logs des conteneurs (T12)
+	docker compose logs -f
 
 export-onnx: ## Export ONNX (T18, stretch)
 	@echo "Pas encore implémenté (T18)"; exit 1
