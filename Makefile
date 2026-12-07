@@ -21,8 +21,8 @@ train-baseline: ## Entraîne naive, tfidf_linear, minilm_linear
 train-bert: ## Entraîne DistilBERT
 	uv run python -m stacktagger.train --model distilbert
 
-index: ## Construit l'index de similarité (T09)
-	@echo "Pas encore implémenté (T09)"; exit 1
+index: ## Construit l'index de similarité et reports/similarity.json (T09)
+	uv run python -m stacktagger.search.similarity
 
 evaluate: ## Évalue les modèles entraînés vers reports/metrics/
 	uv run python -m stacktagger.evaluate
@@ -32,8 +32,8 @@ all: data train-baseline train-bert index evaluate ## Pipeline complet
 mlflow: ## Interface MLflow sur :5000
 	uv run mlflow ui --backend-store-uri "$$(uv run python -m stacktagger.tracking)" --port 5000
 
-serve: ## API FastAPI sur :8000 (T10)
-	@echo "Pas encore implémenté (T10)"; exit 1
+serve: ## API FastAPI sur :8000 (T10, configs/serving.yaml)
+	uv run python -m stacktagger.api.main
 
 app: ## Application Streamlit sur :8501 (T11)
 	@echo "Pas encore implémenté (T11)"; exit 1

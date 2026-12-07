@@ -1,6 +1,6 @@
 """M3 ``MiniLMLinearModel``: cached frozen MiniLM embeddings + OvR LogisticRegression.
 
-A deterministic fake encoder replaces ``sentence_transformers`` in every fast test.
+A deterministic ``FakeEncoder`` is injected through the ``TextEncoder`` seam in every fast test.
 """
 
 from __future__ import annotations
@@ -24,25 +24,9 @@ from stacktagger.models.minilm_linear import (
     load_dataset_titles,
 )
 from stacktagger.models.registry import get_model_class
+from tests.fixtures.fake_encoder import VOCAB, FakeEncoder, install_fake_sentence_transformers
 
 ENCODER = "sentence-transformers/all-MiniLM-L6-v2"
-VOCAB = ["c#", "django", "jquery", "malloc", "how", "to", "fix", "error", "list", "loop"]
-
-
-class FakeEncoder:
-    """Bag of known words, L2-normalized, plus a tiny constant so no vector is all zeros."""
-
-    def __init__(self) -> None:
-        self.calls: list[list[str]] = []
-
-    def __call__(self, texts: list[str]) -> np.ndarray:
-        self.calls.append(list(texts))
-        vectors = np.full((len(texts), len(VOCAB)), 1e-3, dtype=np.float32)
-        for i, text in enumerate(texts):
-            for word in text.lower().split():
-                if word in VOCAB:
-                    vectors[i, VOCAB.index(word)] += 1.0
-        return vectors / np.linalg.norm(vectors, axis=1, keepdims=True)
 
 
 @pytest.fixture
@@ -56,7 +40,7 @@ TITLES = ["how to fix c# error", "django list", "jquery loop", "django list", "m
 def _cache(context, titles=TITLES, encoder=ENCODER, normalize=True, encode=None):
     return build_embeddings_cache(
         titles,
-        encode or FakeEncoder(),
+        (encode or FakeEncoder()).encode,
         context.embeddings_path,
         encoder=encoder,
         normalize=normalize,
@@ -79,7 +63,7 @@ def test_cache_is_written_at_the_context_embeddings_path(context):
 def test_cache_has_one_row_per_question_in_dataset_order(context):
     embeddings = _cache(context)
     assert embeddings.shape == (len(TITLES), len(VOCAB))
-    assert np.allclose(embeddings, FakeEncoder()(TITLES))
+    assert np.allclose(embeddings, FakeEncoder().encode(TITLES))
     assert np.allclose(np.load(context.embeddings_path), embeddings)
 
 
@@ -147,9 +131,7 @@ PARAMS = {
 
 
 def _model(labels, context=None) -> MiniLMLinearModel:
-    model = MiniLMLinearModel(labels, PARAMS, seed=0, context=context)
-    model._encode = FakeEncoder()
-    return model
+    return MiniLMLinearModel(labels, PARAMS, seed=0, context=context, encoder=FakeEncoder())
 
 
 def test_fit_caches_every_dataset_question_at_the_context_path(tmp_project, context):
@@ -229,21 +211,20 @@ def test_fit_only_encodes_titles_missing_from_the_cache(context, data):
     model = _model(LABELS, context)
     model.fit(X_train, Y_train, [*X_val[:-1], "django list unseen title"], Y_val)
     # first call: the whole dataset (cache); second call: the one title absent from it
-    assert model._encode.calls[1] == ["django list unseen title"]
-    assert len(model._encode.calls) == 2
+    assert model.encoder.calls[1] == ["django list unseen title"]
+    assert len(model.encoder.calls) == 2
 
 
 def test_duplicate_titles_share_their_cached_embedding(context, data):
     X_train, Y_train, X_val, Y_val = data
     model = _model(LABELS, context)
     model.fit([*X_train, X_train[0]], np.vstack([Y_train, Y_train[:1]]), X_val, Y_val)
-    assert len(model._encode.calls) == 1
+    assert len(model.encoder.calls) == 1
 
 
 def test_search_covers_every_configured_c(context, data):
     params = {**PARAMS, "search": {"C": [0.3, 3.0]}}
-    model = MiniLMLinearModel(LABELS, params, seed=0, context=context)
-    model._encode = FakeEncoder()
+    model = MiniLMLinearModel(LABELS, params, seed=0, context=context, encoder=FakeEncoder())
     model.fit(*data)
     assert [(r["classifier"], r["C"]) for r in model.search_results_] == [
         ("logreg", 0.3),
@@ -267,13 +248,13 @@ def test_fit_without_context_raises_a_value_error_naming_model_context(data):
         _model(LABELS).fit(*data)
 
 
-def test_save_then_load_without_context_predicts_identically(context, data, tmp_path):
+def test_save_then_load_without_context_predicts_identically(context, data, tmp_path, monkeypatch):
+    install_fake_sentence_transformers(monkeypatch)
     model = _fitted(context, data)
     titles = ["django malloc", "c# jquery", "nothing", ""]
     model.save(tmp_path / "m3")
 
     reloaded = MiniLMLinearModel.load(tmp_path / "m3")
-    reloaded._encode = FakeEncoder()
 
     assert reloaded.context is None
     assert reloaded.device == "cpu"
@@ -302,7 +283,7 @@ from stacktagger.models.minilm_linear import MiniLMLinearModel
 assert "torch" not in sys.modules and "sentence_transformers" not in sys.modules
 model = MiniLMLinearModel(["a"], {params!r}, 0)
 try:
-    model._encode(["a title"])
+    model.encoder.encode(["a title"])
 except ImportError as exc:
     print(exc)
 """
@@ -324,7 +305,7 @@ def test_real_encoder_gives_normalized_384_dimensional_embeddings(monkeypatch):
     monkeypatch.setenv("HF_HUB_OFFLINE", "1")
     monkeypatch.setenv("TRANSFORMERS_OFFLINE", "1")
     model = MiniLMLinearModel(LABELS, {**PARAMS, "batch_size": 2}, seed=0)
-    embeddings = model._encode(["How to parse JSON in c#", "django ORM", "jquery ajax"])
+    embeddings = model.encoder.encode(["How to parse JSON in c#", "django ORM", "jquery ajax"])
     assert embeddings.shape == (3, 384)
     assert np.allclose(np.linalg.norm(embeddings, axis=1), 1.0, atol=1e-5)
 
@@ -344,7 +325,7 @@ def test_cache_is_rebuilt_when_its_metadata_file_is_missing(context):
 def test_cache_keeps_unicode_titles_in_order(context):
     titles = ["Ünïcödé django", "日本語 jquery", "☕ malloc", ""]
     embeddings = _cache(context, titles=titles)
-    assert np.allclose(embeddings, FakeEncoder()(titles))
+    assert np.allclose(embeddings, FakeEncoder().encode(titles))
     encode = FakeEncoder()
     _cache(context, titles=titles, encode=encode)
     assert encode.calls == []
