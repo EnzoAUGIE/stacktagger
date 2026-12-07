@@ -32,6 +32,9 @@ class Paths(_Section):
     figures_dir: Path
     comparison_report: Path
     mlruns: Path
+    similarity_index: Path
+    similarity_report: Path
+    serving: Path
 
 
 class LabelsConfig(_Section):
@@ -98,9 +101,15 @@ class MlflowConfig(_Section):
 
 
 class SearchConfig(_Section):
-    encoder: str
+    """Similarity search; the encoder is ``models.minilm_linear.encoder`` (single source)."""
+
     k: int
-    batch_size: int
+
+    @model_validator(mode="after")
+    def _check_k(self) -> SearchConfig:
+        if self.k < 1:
+            raise ValueError("search.k must be >= 1")
+        return self
 
 
 class Config(_Section):

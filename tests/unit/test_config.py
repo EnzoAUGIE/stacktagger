@@ -85,3 +85,16 @@ def test_every_registered_model_has_a_config_section(real_config):
     from stacktagger.models.registry import available_models
 
     assert set(real_config.models) == set(available_models())
+
+
+def test_serving_and_similarity_paths_are_resolved_under_the_root(tmp_path):
+    cfg = load_config(_write_project_config(tmp_path))
+    assert cfg.paths.similarity_index == tmp_path / "models/similarity_index"
+    assert cfg.paths.similarity_report == tmp_path / "reports/similarity.json"
+    assert cfg.paths.serving == tmp_path / "configs/serving.yaml"
+
+
+def test_search_section_only_holds_k_the_encoder_comes_from_minilm_linear(real_config):
+    assert real_config.search.k == 5
+    assert set(type(real_config.search).model_fields) == {"k"}
+    assert real_config.models["minilm_linear"]["encoder"]

@@ -11,6 +11,9 @@ paths:
   figures_dir: reports/figures
   comparison_report: reports/comparison.md
   mlruns: mlruns
+  similarity_index: models/similarity_index      # index MiniLM des titres (T09)
+  similarity_report: reports/similarity.json     # tag-overlap@k + latence (T09)
+  serving: configs/serving.yaml                  # modèles servis par l'API (T10)
 
 labels:
   top_k: 30
@@ -43,10 +46,8 @@ mlflow:
   enabled: true
   experiment: stacktagger           # backend : SQLite dans paths.mlruns (URI construite par tracking.py)
 
-search:
-  encoder: sentence-transformers/all-MiniLM-L6-v2
+search:                             # encodeur : celui de models.minilm_linear (source unique)
   k: 5
-  batch_size: 64
 
 models:
   naive:
