@@ -1,0 +1,93 @@
+seed: 42
+
+paths:
+  raw_csv: data/raw/stackoverflow_posts.csv
+  dataset: data/processed/dataset.parquet
+  labels: data/processed/labels.json
+  splits: data/processed/splits.json
+  embeddings: data/processed/embeddings.npy      # cache MiniLM (T06, T09)
+  models_dir: models                             # models/<name>/
+  metrics_dir: reports/metrics                   # <name>.json
+  figures_dir: reports/figures
+  comparison_report: reports/comparison.md
+  mlruns: mlruns
+
+labels:
+  top_k: 30
+
+split:
+  train: 0.70
+  val: 0.15
+  test: 0.15
+
+thresholds:
+  grid_start: 0.05
+  grid_stop: 0.95
+  grid_step: 0.01
+  default: 0.5
+
+evaluation:
+  split: test
+  bootstrap:
+    n_resamples: 1000
+    confidence: 0.95
+  latency:
+    n_warmup: 5
+    n_runs: 100
+    batch_size: 32
+
+regression:
+  min_val_micro_f1: 0.58            # seuil de non-régression de M1 (test @slow, T13)
+
+mlflow:
+  enabled: true
+  experiment: stacktagger           # backend : dossier paths.mlruns (URI file: construite par tracking.py)
+
+search:
+  encoder: sentence-transformers/all-MiniLM-L6-v2
+  k: 5
+  batch_size: 64
+
+models:
+  naive:
+    keyword_rule: true              # tag name found in title -> score 1.0
+    keyword_score: 1.0
+  tfidf_linear:
+    lowercase: true
+    word:
+      ngram_range: [1, 2]
+      sublinear_tf: true
+      min_df: 1
+    char:
+      analyzer: char_wb
+      ngram_range: [2, 5]
+      min_df: 2
+      sublinear_tf: true
+    search:                          # hyperparameter search on val, small budget
+      classifiers: [logreg, linear_svc_calibrated]
+      C: [0.3, 1.0, 3.0, 10.0, 30.0]
+    class_weight: balanced
+    max_iter: 2000
+    n_jobs: -1
+    top_features: 20                 # explainability export (T05)
+  minilm_linear:
+    encoder: sentence-transformers/all-MiniLM-L6-v2
+    batch_size: 64
+    normalize_embeddings: true
+    search:
+      C: [0.3, 1.0, 3.0, 10.0]
+    class_weight: balanced
+    max_iter: 2000
+  distilbert:
+    pretrained: distilbert-base-uncased
+    max_length: 48
+    learning_rate: 5.0e-5
+    batch_size: 32
+    eval_batch_size: 64
+    max_epochs: 10
+    early_stopping_patience: 2      # on val micro-F1
+    warmup_ratio: 0.1
+    weight_decay: 0.01
+    use_pos_weight: false
+    seeds: [42, 43, 44]
+    device: auto                     # auto = cuda -> mps -> cpu

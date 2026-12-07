@@ -1,0 +1,81 @@
+"""Tests for the centralised configuration (seam: load_config)."""
+
+import os
+import random
+from pathlib import Path
+
+import numpy as np
+import pytest
+import yaml
+from pydantic import ValidationError
+
+from stacktagger.config import Config, load_config, set_global_seed
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+REAL_CONFIG = REPO_ROOT / "configs" / "config.yaml"
+
+
+def _write_project_config(root: Path, **overrides) -> Path:
+    """Copy the real config into root/configs/ with top-level overrides."""
+    raw = yaml.safe_load(REAL_CONFIG.read_text())
+    raw.update(overrides)
+    target = root / "configs" / "config.yaml"
+    target.parent.mkdir(parents=True)
+    target.write_text(yaml.safe_dump(raw))
+    return target
+
+
+def test_real_config_loads_with_absolute_existing_raw_csv():
+    cfg = load_config()
+    assert isinstance(cfg, Config)
+    assert cfg.seed == 42
+    assert cfg.labels.top_k == 30
+    assert cfg.paths.raw_csv.is_absolute()
+    assert cfg.paths.raw_csv.exists()
+
+
+def test_real_config_declares_the_four_models():
+    cfg = load_config(REAL_CONFIG)
+    assert {"naive", "tfidf_linear", "minilm_linear", "distilbert"} <= set(cfg.models)
+
+
+def test_paths_are_resolved_under_the_project_root(tmp_path):
+    path = _write_project_config(tmp_path)
+    cfg = load_config(path)
+    assert cfg.root == tmp_path
+    assert cfg.paths.splits == tmp_path / "data/processed/splits.json"
+    assert cfg.paths.models_dir == tmp_path / "models"
+
+
+def test_split_ratios_not_summing_to_one_raise_validation_error(tmp_path):
+    raw = yaml.safe_load(REAL_CONFIG.read_text())
+    path = _write_project_config(tmp_path, split={**raw["split"], "train": 0.8})
+    with pytest.raises(ValidationError):
+        load_config(path)
+
+
+def test_config_path_from_environment_variable(tmp_path, monkeypatch):
+    path = _write_project_config(tmp_path, seed=7)
+    monkeypatch.setenv("STACKTAGGER_CONFIG", str(path))
+    assert load_config().seed == 7
+
+
+def test_explicit_path_wins_over_environment_variable(tmp_path, monkeypatch):
+    path = _write_project_config(tmp_path, seed=7)
+    monkeypatch.setenv("STACKTAGGER_CONFIG", str(path))
+    assert load_config(REAL_CONFIG).seed == 42
+
+
+def test_config_is_frozen():
+    cfg = load_config(REAL_CONFIG)
+    with pytest.raises(ValidationError):
+        cfg.seed = 1
+
+
+def test_set_global_seed_makes_numpy_and_random_reproducible():
+    set_global_seed(123)
+    first = (np.random.rand(), random.random())
+    set_global_seed(123)
+    second = (np.random.rand(), random.random())
+    assert first == second
+    assert os.environ["PYTHONHASHSEED"] == "123"
