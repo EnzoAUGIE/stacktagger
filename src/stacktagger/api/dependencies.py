@@ -222,8 +222,10 @@ class TaggingService:
         """Loaded model to use: ``name``, else the default model, else the first loaded one.
 
         Raises:
-            UnknownModelError: if ``name`` is not declared in the registry.
-            ModelNotLoadedError: if the requested model (or every model) is not loaded.
+            UnknownModelError: if ``name`` is not declared in the registry, or not enabled in
+                ``serving.yaml`` (no retry can succeed without changing the configuration).
+            ModelNotLoadedError: if the requested model is enabled but could not be loaded, or
+                if no model is loaded at all.
         """
         if name is None:
             for candidate in [self.default_model, *self.served]:
@@ -236,8 +238,11 @@ class TaggingService:
             return name
         if name not in available_models():
             raise UnknownModelError(f"Unknown model {name!r}; valid names: {available_models()}")
-        reason = self.unavailable.get(name, "not listed in serving.yaml")
-        raise ModelNotLoadedError(f"Model {name!r} is not loaded: {reason}")
+        if name not in self.served:
+            raise UnknownModelError(
+                f"Model {name!r} is not enabled on this API; enabled models: {self.served}"
+            )
+        raise ModelNotLoadedError(f"Model {name!r} is not loaded: {self.unavailable.get(name)}")
 
     def suggest(self, title: str, model: str | None, top_k: int) -> PredictResponse:
         """Suggestion of ``model`` for ``title``: the ``top_k`` best-scored labels."""

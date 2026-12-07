@@ -145,6 +145,16 @@ def test_declared_but_unloaded_model_is_503(tmp_path):
     assert "not found" in response.json()["detail"]
 
 
+def test_registry_model_not_enabled_in_serving_yaml_is_404(tmp_path):
+    service = _service(tmp_path)
+    service.served.remove("naive")
+    del service.models["naive"]
+    client = TestClient(create_app(service))
+    response = client.post("/predict", json={"title": TITLE, "model": "naive"})
+    assert response.status_code == 404
+    assert "naive" in response.json()["detail"]
+
+
 @pytest.mark.parametrize("title", ["ab", "x" * 301, "    "])
 def test_invalid_title_is_422(client, title):
     assert client.post("/predict", json={"title": title}).status_code == 422

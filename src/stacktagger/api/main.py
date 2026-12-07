@@ -1,8 +1,9 @@
 """FastAPI application (PRD §8): ``python -m stacktagger.api.main`` (``make serve``).
 
 Models are loaded once at startup by ``TaggingService.from_config`` (Degraded mode when one is
-missing). HTTP codes: 422 invalid body, 404 unknown model, 503 model or similarity index not
-loaded; ``/health`` always answers 200 with ``status`` ``"ok"`` or ``"degraded"``.
+missing). HTTP codes: 422 invalid body, 404 unknown model or model not enabled in
+``serving.yaml``, 503 enabled model or similarity index not loaded; ``/health`` always answers
+200 with ``status`` ``"ok"`` or ``"degraded"``.
 """
 
 from __future__ import annotations

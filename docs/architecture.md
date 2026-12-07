@@ -384,8 +384,9 @@ Codes HTTP :
 |---|---|
 | 200 | succès ; `/health` répond toujours 200, même en Mode dégradé (HEALTHCHECK Docker) |
 | 404 | `model` absent du registre (`UnknownModelError`), message listant les noms valides |
+| 404 | `model` du registre mais non activé dans `serving.yaml` : aucun réessai ne peut réussir sans changer la configuration ; message listant les modèles activés |
 | 422 | titre de moins de 3 ou de plus de 300 caractères après `strip`, `top_k` ou `k` < 1 |
-| 503 | modèle déclaré mais non chargé (Mode dégradé), aucun modèle chargé, ou `/similar` sans index (pas de `minilm_linear`, index absent ou construit avec un autre encodeur) |
+| 503 | modèle activé dans `serving.yaml` mais non chargeable (artefact manquant, erreur de chargement : Mode dégradé), aucun modèle chargé, ou `/similar` sans index (pas de `minilm_linear`, index absent ou construit avec un autre encodeur) |
 
 Repli du modèle par défaut : sans `model`, `/predict` utilise `default_model` ; s'il n'est pas chargé, le premier modèle chargé dans l'ordre de `serving.yaml` (en pratique `tfidf_linear`). Le champ `model` de la réponse indique toujours le modèle réellement utilisé. `above_threshold` applique `metrics.apply_thresholds` (`score >= seuil`) ; la Suggestion n'est jamais vide, même quand aucun tag n'atteint son seuil.
 

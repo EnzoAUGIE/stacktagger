@@ -224,6 +224,12 @@ def test_declared_but_unloaded_model_raises_model_not_loaded(tmp_path):
         service.suggest(TITLE, "distilbert", 3)
 
 
+def test_registry_model_not_enabled_in_serving_yaml_is_unknown_to_the_service(tmp_path):
+    service = _service(tmp_path, {"minilm_linear": _constant()}, served=["minilm_linear"])
+    with pytest.raises(UnknownModelError, match="distilbert"):
+        service.suggest(TITLE, "distilbert", 3)
+
+
 def test_no_model_loaded_at_all_raises_model_not_loaded(tmp_path):
     service = _service(tmp_path, {}, {"minilm_linear": "not trained"})
     with pytest.raises(ModelNotLoadedError):
