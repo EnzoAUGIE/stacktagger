@@ -132,3 +132,20 @@ def test_bootstrap_ci_is_unaffected_by_global_numpy_seed():
     a = bootstrap_ci(y, p, 100, 0.95, seed=9)
     np.random.seed(2)
     assert bootstrap_ci(y, p, 100, 0.95, seed=9) == a
+
+
+@pytest.mark.parametrize("k", [0, -1])
+def test_ranking_at_k_rejects_non_positive_k(k):
+    y = np.array([[1, 0, 1]])
+    s = np.array([[0.9, 0.2, 0.5]])
+    with pytest.raises(ValueError, match="k="):
+        precision_at_k(y, s, k)
+    with pytest.raises(ValueError, match="k="):
+        recall_at_k(y, s, k)
+
+
+def test_ranking_at_k_accepts_k_equal_to_the_number_of_labels():
+    y = np.array([[1, 0, 1]])
+    s = np.array([[0.9, 0.2, 0.5]])
+    assert precision_at_k(y, s, 3) == pytest.approx(2 / 3, abs=1e-9)
+    assert recall_at_k(y, s, 3) == pytest.approx(1.0, abs=1e-9)
