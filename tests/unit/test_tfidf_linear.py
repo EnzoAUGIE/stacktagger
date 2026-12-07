@@ -123,6 +123,7 @@ def test_label_constant_in_train_does_not_break_the_head(context, data):
     model = TfidfLinearModel(LABELS, _params(), seed=0, context=context)
     model.fit(X_train, Y_train, X_val, Y_val)
     assert model.predict_proba(["jquery"]).shape == (1, len(LABELS))
+    assert model.top_features()["jquery"] == []
 
 
 # --- context guard rails -----------------------------------------------------------------------
@@ -217,6 +218,40 @@ def test_fit_reads_no_file_so_it_cannot_reach_the_test_split(context, data):
     _fitted(context, data)
 
 
+# --- explainability -----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("classifier", ["logreg", "linear_svc_calibrated"])
+def test_top_features_json_lists_sorted_prefixed_features_per_label(
+    context, data, tmp_path, classifier
+):
+    model = _fitted(context, data, _params(classifiers=[classifier]))
+    model.save(tmp_path / "m1")
+    top = json.loads((tmp_path / "m1" / "top_features.json").read_text(encoding="utf-8"))
+
+    assert list(top) == LABELS
+    for entries in top.values():
+        assert len(entries) == 5
+        weights = [entry["weight"] for entry in entries]
+        assert weights == sorted(weights, reverse=True)
+        assert all(entry["feature"][:2] in {"w:", "c:"} for entry in entries)
+
+
+@pytest.mark.parametrize("classifier", ["logreg", "linear_svc_calibrated"])
+def test_discriminant_word_leads_the_word_features_of_its_tag(context, data, classifier):
+    model = _fitted(context, data, _params(classifiers=[classifier]))
+    top = model.top_features()
+    for tag, keyword in KEYWORDS.items():
+        words = [entry["feature"] for entry in top[tag] if entry["feature"].startswith("w:")]
+        assert words[0] == f"w:{keyword}", (tag, top[tag])
+
+
+def test_top_features_survive_save_and_load(context, data, tmp_path):
+    model = _fitted(context, data)
+    model.save(tmp_path / "m1")
+    assert TfidfLinearModel.load(tmp_path / "m1").top_features() == model.top_features()
+
+
 # --- end to end through train_model -------------------------------------------------------------
 
 
@@ -256,6 +291,19 @@ def test_fit_logs_the_search_to_the_active_mlflow_run(tmp_project, data):
     metrics = client.get_run(run_id).data.metrics
     assert set(metrics) == {"search/logreg_C0.3/val_micro_f1", "search/logreg_C1.0/val_micro_f1"}
     assert metrics["search/logreg_C0.3/val_micro_f1"] == model.search_results_[0]["val_micro_f1"]
+
+
+def test_fit_logs_the_top_features_to_the_active_mlflow_run(tmp_project, data):
+    cfg = tmp_project.model_copy(
+        update={"mlflow": tmp_project.mlflow.model_copy(update={"enabled": True})}
+    )
+    model = TfidfLinearModel(LABELS, _params(), seed=0, context=ModelContext.from_config(cfg))
+    with mlflow_run(cfg, "train-tfidf_linear") as run:
+        model.fit(*data)
+        run_id = run.info.run_id
+
+    logged = mlflow.artifacts.load_dict(f"runs:/{run_id}/top_features.json")
+    assert logged == model.top_features()
 
 
 def test_fit_without_active_mlflow_run_logs_nothing(context, data):

@@ -30,6 +30,7 @@ logger = logging.getLogger(__name__)
 
 PIPELINE_FILE = "pipeline.joblib"
 SEARCH_RESULTS_FILE = "search_results.json"
+TOP_FEATURES_FILE = "top_features.json"
 CLASSIFIERS = ("logreg", "linear_svc_calibrated")
 
 # Word tokens keep ``# + . -`` (preprocessing rule 5): an optional leading dot, a word
@@ -102,6 +103,16 @@ def _make_head(
     else:
         raise ValueError(f"Unknown classifier {classifier!r}; expected one of {list(CLASSIFIERS)}")
     return OneVsRestClassifier(base, n_jobs=params.get("n_jobs"))
+
+
+def _linear_weights(estimator: Any) -> np.ndarray | None:
+    """Coefficient vector of one OvR binary estimator (``None`` for a constant predictor)."""
+    if hasattr(estimator, "coef_"):
+        return np.asarray(estimator.coef_).ravel()
+    if isinstance(estimator, CalibratedClassifierCV):
+        coefs = [np.asarray(c.estimator.coef_).ravel() for c in estimator.calibrated_classifiers_]
+        return np.mean(coefs, axis=0)
+    return None
 
 
 def search_linear_head(
@@ -194,7 +205,7 @@ class TfidfLinearModel:
         return self
 
     def _log_search_to_mlflow(self) -> None:
-        """Log every candidate's Val micro-F1 when an MLflow run is active (no-op otherwise)."""
+        """Log the search and the top features when an MLflow run is active (no-op otherwise)."""
         import mlflow
 
         if mlflow.active_run() is None:
@@ -205,6 +216,33 @@ class TfidfLinearModel:
                 for r in self.search_results_
             }
         )
+        mlflow.log_dict(self.top_features(), TOP_FEATURES_FILE)
+
+    def top_features(self) -> dict[str, list[dict[str, Any]]]:
+        """Per tag, the ``top_features`` highest-weighted features, by decreasing weight.
+
+        Features are prefixed ``w:`` (word n-gram) or ``c:`` (character n-gram). Weights are the
+        logistic regression coefficients, or the mean of the calibrated ``LinearSVC`` folds'
+        coefficients. A tag constant in Train has no learned weights, hence an empty list.
+        """
+        if self.pipeline is None:
+            raise ValueError("TfidfLinearModel must be fitted or loaded before explaining")
+        names = [
+            name.replace("__", ":", 1)
+            for name in self.pipeline.named_steps["features"].get_feature_names_out()
+        ]
+        n_top = int(self.params["top_features"])
+        top: dict[str, list[dict[str, Any]]] = {}
+        for tag, estimator in zip(
+            self.labels, self.pipeline.named_steps["clf"].estimators_, strict=True
+        ):
+            weights = _linear_weights(estimator)
+            if weights is None:
+                top[tag] = []
+                continue
+            order = np.argsort(-weights, kind="stable")[:n_top]
+            top[tag] = [{"feature": names[i], "weight": float(weights[i])} for i in order]
+        return top
 
     def predict_proba(self, texts: list[str]) -> np.ndarray:
         """Per-tag probabilities, shape ``(len(texts), n_labels)``."""
@@ -215,7 +253,8 @@ class TfidfLinearModel:
         return np.asarray(self.pipeline.predict_proba(list(texts)), dtype=float)
 
     def save(self, path: Path) -> None:
-        """Write ``pipeline.joblib``, ``labels_thresholds.json`` and ``search_results.json``."""
+        """Write ``pipeline.joblib``, ``labels_thresholds.json``, ``search_results.json`` and
+        ``top_features.json``."""
         if self.pipeline is None or self.thresholds is None:
             raise ValueError("TfidfLinearModel must be fitted before being saved")
         save_labels_and_thresholds(path, self.labels, self.thresholds)
@@ -227,6 +266,9 @@ class TfidfLinearModel:
             "results": self.search_results_,
         }
         (path / SEARCH_RESULTS_FILE).write_text(json.dumps(search, indent=2), encoding="utf-8")
+        (path / TOP_FEATURES_FILE).write_text(
+            json.dumps(self.top_features(), indent=2), encoding="utf-8"
+        )
 
     @classmethod
     def load(cls, path: Path) -> TfidfLinearModel:
