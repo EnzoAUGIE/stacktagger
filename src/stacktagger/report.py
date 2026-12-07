@@ -30,6 +30,7 @@ import numpy as np
 from stacktagger.api.dependencies import load_serving_config
 from stacktagger.config import Config
 from stacktagger.data.load import SPLIT_NAMES, load_split
+from stacktagger.export_experiments import EXPERIMENTS_ISSUE
 from stacktagger.metrics import precision_at_k_upper_bound
 
 logger = logging.getLogger(__name__)
@@ -511,8 +512,8 @@ def _recommendation_facts(sources: ReportSources) -> RecommendationFacts | None:
 
 MARKERS = ("test-results", "val-test", "recommendation")  # <!-- BEGIN:x --> ... <!-- END:x -->
 MISSING = "—"
+SCORE_DECIMALS = 3  # scores are shown with 3 decimals (same rule as the demo)
 ISSUE_URL = "https://github.com/EnzoAUGIE/stacktagger/issues/{number}"
-EXPERIMENTS_ISSUE = 8  # GitHub issue holding the DistilBERT experiments table
 ADR_RECOMMENDATION = "0005"  # ADR recording the recommendation criterion (docs/adr/)
 
 # (header, path in the Test report, higher is better, format); bold = best of the column
@@ -1119,11 +1120,12 @@ def _experiments_lines(sources: ReportSources) -> list[str]:
         ]
     configs = exp.get("configs") or []
     source = exp.get("source") or {}
+    spec = f".{exp.get('decimals', SCORE_DECIMALS)}f"  # precision of the source table
     rows = [
         [
             f"**{c['config']}** (retenue)" if c.get("retained") else c["config"],
-            f"{c['mean']:.3f} ± {_fmt(c.get('std'))}",
-            _fmt(c.get("best_seed_val_micro_f1")),
+            f"{c['mean']:{spec}} ± {_fmt(c.get('std'), spec)}",
+            _fmt(c.get("best_seed_val_micro_f1"), spec),
             _fmt(c.get("duration_s"), ".0f"),
         ]
         for c in configs
@@ -1145,16 +1147,16 @@ def _experiments_lines(sources: ReportSources) -> list[str]:
         best_seed = max(configs, key=lambda c: c.get("best_seed_val_micro_f1") or 0)
         if best_mean is retained[0]:
             lines.append(
-                f"La configuration retenue a la meilleure moyenne ({best_mean['mean']:.3f})."
+                f"La configuration retenue a la meilleure moyenne ({best_mean['mean']:{spec}})."
             )
         else:
             lines.append(
                 f"**Attention :** la configuration retenue n'a pas la meilleure moyenne "
-                f"({best_mean['config']} : {best_mean['mean']:.3f})."
+                f"({best_mean['config']} : {best_mean['mean']:{spec}})."
             )
         if best_seed is not retained[0]:
             lines.append(
-                f"La meilleure seed isolée ({best_seed['best_seed_val_micro_f1']:.3f}, "
+                f"La meilleure seed isolée ({best_seed['best_seed_val_micro_f1']:{spec}}, "
                 f"{best_seed['config']}) appartient à une configuration non retenue : "
                 "ce n'est pas le critère."
             )

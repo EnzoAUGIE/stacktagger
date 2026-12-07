@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help setup setup-extra data train-baseline train-bert index evaluate val-summary all mlflow serve app \
+.PHONY: help setup setup-extra data train-baseline train-bert index evaluate val-summary experiments-summary all mlflow serve app \
 	test test-slow cov lint format docker docker-down docker-logs export-onnx
 
 help: ## Liste les cibles disponibles
@@ -30,6 +30,9 @@ evaluate: ## Évalue les modèles entraînés vers reports/metrics/ (+ reports/v
 
 val-summary: ## Recopie les métriques val de models/*/train_meta.json vers reports/val_metrics.json
 	uv run python -m stacktagger.export_val
+
+experiments-summary: ## Exporte les expériences DistilBERT de l'issue #8 (gh) vers reports/ (T15)
+	uv run python -m stacktagger.export_experiments
 
 all: data train-baseline train-bert index evaluate ## Pipeline complet
 
