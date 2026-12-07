@@ -1,14 +1,48 @@
-"""MLflow helpers: local SQLite backend, one experiment, disabled with ``mlflow.enabled: false``."""
+"""MLflow helpers: local SQLite backend, one experiment, disabled with ``mlflow.enabled: false``.
+
+Metric and parameter names are sanitized (``c#`` -> ``c_sharp``) because MLflow rejects most
+punctuation; per-tag dictionaries are better logged whole with :func:`log_dict`, which keeps
+the original tag names.
+"""
 
 from __future__ import annotations
 
 import math
+import re
 import sys
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from typing import Any
 
 from stacktagger.config import Config, load_config
+
+_INVALID_CHAR = re.compile(r"[^A-Za-z0-9_\-./ ]")
+_REPLACEMENTS = {"#": "_sharp", "+": "_plus"}
+
+
+def sanitize_key(key: str) -> str:
+    """Make ``key`` a valid MLflow name: ``#`` -> ``_sharp``, ``+`` -> ``_plus``, others -> ``_``.
+
+    Characters in ``[A-Za-z0-9_\-./ ]`` are kept, so ``.net`` and ``asp.net-mvc`` are unchanged
+    and the function is idempotent.
+    """
+    return _INVALID_CHAR.sub(lambda m: _REPLACEMENTS.get(m.group(), "_"), key)
+
+
+def _sanitize_keys(values: Mapping[str, Any]) -> dict[str, Any]:
+    """Sanitize every key; raise ``ValueError`` if two distinct keys map to the same name.
+
+    Colliding names are refused rather than silently renamed so that a logged name always maps
+    back to exactly one original key.
+    """
+    sources: dict[str, list[str]] = {}
+    for key in values:
+        sources.setdefault(sanitize_key(key), []).append(key)
+    collisions = {name: keys for name, keys in sources.items() if len(keys) > 1}
+    if collisions:
+        details = "; ".join(f"{name!r} <- {keys}" for name, keys in sorted(collisions.items()))
+        raise ValueError(f"MLflow names collide after sanitization: {details}")
+    return {sanitize_key(key): value for key, value in values.items()}
 
 
 def _flatten(values: Mapping[str, Any], prefix: str = "") -> dict[str, Any]:
@@ -37,22 +71,36 @@ def mlflow_run(cfg: Config, run_name: str, tags: dict[str, str] | None = None) -
     import mlflow
 
     mlflow.set_tracking_uri(tracking_uri(cfg))
+    if mlflow.get_experiment_by_name(cfg.mlflow.experiment) is None:
+        artifacts = (cfg.paths.mlruns / "artifacts").resolve()
+        mlflow.create_experiment(cfg.mlflow.experiment, artifact_location=artifacts.as_uri())
     mlflow.set_experiment(cfg.mlflow.experiment)
     with mlflow.start_run(run_name=run_name, tags=tags) as run:
         yield run
 
 
 def log_params(run: Any, params: Mapping[str, Any]) -> None:
-    """Log nested parameters flattened as ``a.b``; a ``None`` run is tolerated."""
+    """Log nested parameters flattened as ``a.b`` with sanitized names; ``None`` run tolerated.
+
+    Raises:
+        ValueError: if two parameter names collide once sanitized.
+    """
     if run is None:
         return
     import mlflow
 
-    mlflow.log_params({key: str(value) for key, value in _flatten(params).items()})
+    flat = _sanitize_keys(_flatten(params))
+    mlflow.log_params({key: str(value) for key, value in flat.items()})
 
 
 def log_metrics(run: Any, metrics: Mapping[str, Any]) -> None:
-    """Log nested numeric metrics flattened as ``a.b``; non-numeric values are ignored."""
+    """Log nested numeric metrics flattened as ``a.b`` with sanitized names.
+
+    Non-numeric values are ignored; a ``None`` run is tolerated.
+
+    Raises:
+        ValueError: if two metric names collide once sanitized.
+    """
     if run is None:
         return
     import mlflow
@@ -62,7 +110,16 @@ def log_metrics(run: Any, metrics: Mapping[str, Any]) -> None:
         for key, value in _flatten(metrics).items()
         if isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
     }
-    mlflow.log_metrics(numeric)
+    mlflow.log_metrics(_sanitize_keys(numeric))
+
+
+def log_dict(run: Any, values: Mapping[str, Any], artifact_file: str) -> None:
+    """Log ``values`` as a JSON artifact with its keys untouched; a ``None`` run is tolerated."""
+    if run is None:
+        return
+    import mlflow
+
+    mlflow.log_dict(dict(values), artifact_file)
 
 
 def main() -> int:
