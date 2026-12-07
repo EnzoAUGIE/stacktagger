@@ -46,6 +46,9 @@ paths:
   figures_dir: reports/figures
   comparison_report: reports/comparison.md
   mlruns: mlruns
+  similarity_index: models/similarity_index      # index MiniLM des titres (T09)
+  similarity_report: reports/similarity.json     # tag-overlap@k + latence (T09)
+  serving: configs/serving.yaml                  # modèles servis par l'API (T10)
 
 labels:
   top_k: 30
@@ -78,10 +81,8 @@ mlflow:
   enabled: true
   experiment: stacktagger           # backend : SQLite dans paths.mlruns (URI construite par tracking.py)
 
-search:
-  encoder: sentence-transformers/all-MiniLM-L6-v2
+search:                             # encodeur : celui de models.minilm_linear (source unique)
   k: 5
-  batch_size: 64
 
 models:
   naive:
@@ -317,3 +318,82 @@ Les valeurs `0.0` et `536` sont de **purs exemples de type** : aucun de ces chif
 - `extra` est libre (par exemple, la moyenne ± l'écart-type sur 3 seeds pour M2). Le rapport (T15) l'ignore s'il ne le connaît pas.
 
 Toute évolution incompatible du schéma incrémente `schema_version`. Le test `tests/unit/test_evaluate.py::test_metrics_json_schema` vérifie la présence de toutes ces clés.
+
+## 10. Encodeur de phrases (`stacktagger.models.encoder`, #25)
+
+`TextEncoder` (Protocol) : `encode(texts) -> np.ndarray` (float32, `(n, d)`) et `save(path)`. Deux adaptateurs :
+- `SentenceEncoder(source, *, batch_size, normalize, device=None, local_files_only=False)`, adossé à `sentence-transformers` (import **paresseux** au premier `encode` ou `save` ; sans l'extra `dl`, `ImportError` qui cite `uv sync --extra dl`). `SentenceEncoder.load(path, *, batch_size, normalize, device="cpu")` recharge un dossier écrit par `save` avec `local_files_only=True` (strictement hors ligne) et lève `FileNotFoundError` si le dossier n'existe pas ;
+- `tests/fixtures/fake_encoder.py::FakeEncoder` (sac de mots normalisé), utilisé par tous les tests rapides.
+
+`MiniLMLinearModel` reçoit son encodeur par le mot-clé `encoder=` (par défaut, un `SentenceEncoder` sur `params["encoder"]`) et l'expose par la propriété `encoder`, que l'API partage avec l'index de similarité. Disposition de `models/minilm_linear/` :
+
+| Fichier | Contenu |
+|---|---|
+| `head.joblib` | tête logistique one-vs-rest |
+| `labels_thresholds.json` | labels et seuils par tag (réglés sur Val) |
+| `minilm.json` | `params`, `seed`, meilleur `C` et résultats de la recherche |
+| `encoder/` | le modèle sentence-transformers complet (poids, tokenizer, pooling), écrit par `SentenceTransformer.save` |
+| `train_meta.json` | écrit par `train.py` (§7) |
+
+`load` lit `encoder/` hors ligne sur CPU. Un artefact entraîné avant #25 (sans `encoder/`) reste chargeable : `load` log un `WARNING` et revient à l'identifiant Hub `params["encoder"]` (cache Hugging Face, réseau si le cache est vide).
+
+## 11. Index de similarité (`stacktagger.search.similarity`, T09)
+
+- `build_index(cfg, encoder)` indexe **toutes** les questions de `paths.dataset` (questions hors espace comprises). Les vecteurs viennent du cache `paths.embeddings` partagé avec `minilm_linear` (`build_embeddings_cache`, mêmes clés `encoder` et `normalize_embeddings`) : l'encodeur n'est appelé que si le cache manque ou ne concorde plus. Les vecteurs sont renormalisés L2.
+- `SimilarityIndex.query(title, k)` : cosinus par produit scalaire NumPy, `k` borné à `n`, résultats triés par score décroissant (`SimilarQuestion(post_id, title, tags, score)`).
+- L'index **n'embarque pas d'encodeur** : `SimilarityIndex.load(path, encoder)` reçoit celui du `minilm_linear` chargé. Seul l'identifiant `encoder` (celui de `models.minilm_linear.encoder`) est stocké, et l'API refuse un index construit avec un autre encodeur.
+- `tag_overlap_at_k(index, post_ids, k)` : moyenne, sur les questions demandées, de la part de leurs `k` voisines (la question elle-même exclue) qui partagent au moins un **Tag** (tags complets, pas seulement les labels).
+
+`make index` (`python -m stacktagger.search.similarity`) choisit l'encodeur `models/minilm_linear/encoder/` s'il existe (sinon l'identifiant Hub, avec un warning), construit et sauvegarde l'index, puis mesure **une seule fois**, sans aucun réglage, le Tag-overlap@k sur les questions du **Test** et la latence d'une requête (`evaluation.latency`). Fichiers produits :
+
+| Chemin | Contenu |
+|---|---|
+| `models/similarity_index/embeddings.npy` (gitignoré) | `(n, d)` float32, normalisé L2, dans l'ordre de `dataset.parquet` |
+| `models/similarity_index/metadata.parquet` (gitignoré) | `post_id`, `title`, `tags` |
+| `models/similarity_index/index.json` (gitignoré) | `schema_version`, `encoder`, `n`, `dim` (vérifiés au chargement : `ValueError` si incohérents) |
+| `reports/similarity.json` (versionné) | `schema_version`, `generated_at`, `encoder`, `n_indexed`, `k`, `split` (`"test"`), `n_queries`, `tag_overlap_at_k`, `query_latency_ms` (`p50`, `p95`) |
+
+`reports/similarity.json` est hors de `reports/metrics/`, dont les lecteurs (Streamlit, rapport) attendent un fichier par modèle. Les valeurs citées ailleurs viendront de ce fichier, jamais écrites à la main.
+
+## 12. API (`stacktagger.api`, T10)
+
+`configs/serving.yaml` (validé par `ServingConfig`, clés inconnues refusées) :
+
+```yaml
+models: [minilm_linear, tfidf_linear, distilbert, naive]   # ordre = ordre de repli
+default_model: minilm_linear                                # doit appartenir à models
+similarity: true
+host: 0.0.0.0
+port: 8000
+log_level: INFO
+```
+
+`make serve` (`python -m stacktagger.api.main`) lance uvicorn sur `host:port`. Au démarrage, `TaggingService.from_config` charge chaque modèle de `serving.yaml` par `registry.load_model`. Un modèle qui ne se charge pas (non entraîné, extra `dl` absent, artefact corrompu) passe en **Mode dégradé** : le service démarre avec les autres et la raison apparaît dans `/health`. L'index de similarité est chargé avec l'encodeur du `minilm_linear` chargé.
+
+| Route | Réponse |
+|---|---|
+| `GET /health` | `{status: "ok" \| "degraded", default_model, models_loaded, models_unavailable: {nom: raison}, similarity_available}` |
+| `GET /models` | `[{name, loaded, version (trained_at), size_mb (dossier servi, mesuré à la volée), test_metrics}]`, `test_metrics` (`micro_f1`, `macro_f1`, `precision_at_1`, `recall_at_3`, `latency_p50_ms`) lu dans `reports/metrics/<name>.json`, `null` s'il est absent |
+| `POST /predict` | body `{title, model?, top_k = 5}` → `{model, tags: [{tag, score, above_threshold}], latency_ms}` |
+| `POST /predict/compare` | body `{title, top_k = 5}` → `{predictions: [...]}`, une entrée par modèle chargé |
+| `POST /similar` | body `{title, k = search.k}` → `{results: [{post_id, title, tags, score}], latency_ms}` |
+
+Codes HTTP :
+
+| Code | Cas |
+|---|---|
+| 200 | succès ; `/health` répond toujours 200, même en Mode dégradé (HEALTHCHECK Docker) |
+| 404 | `model` absent du registre (`UnknownModelError`), message listant les noms valides |
+| 422 | titre de moins de 3 ou de plus de 300 caractères après `strip`, `top_k` ou `k` < 1 |
+| 503 | modèle déclaré mais non chargé (Mode dégradé), aucun modèle chargé, ou `/similar` sans index (pas de `minilm_linear`, index absent ou construit avec un autre encodeur) |
+
+Repli du modèle par défaut : sans `model`, `/predict` utilise `default_model` ; s'il n'est pas chargé, le premier modèle chargé dans l'ordre de `serving.yaml` (en pratique `tfidf_linear`). Le champ `model` de la réponse indique toujours le modèle réellement utilisé. `above_threshold` applique `metrics.apply_thresholds` (`score >= seuil`) ; la Suggestion n'est jamais vide, même quand aucun tag n'atteint son seuil.
+
+Logs : une ligne JSON par enregistrement (`api.logging.JsonFormatter` : `ts`, `level`, `logger`, `message` et les champs `event`, `path`, `method`, `status_code`, `duration_ms`, `model`, `latency_ms`, `tags`, `title`), avec un événement `request` par requête HTTP et un événement `prediction` par Suggestion.
+
+### Procédure après le merge (Enzo)
+
+1. Réentraîner `minilm_linear` pour sauvegarder `encoder/` : `uv run python -m stacktagger.train --model minilm_linear`. Le cache d'embeddings est réutilisé et la seed est fixe : la tête et les seuils doivent rester identiques (sinon, les métriques Test publiées ne correspondent plus à l'artefact servi).
+2. `make index` : construit `models/similarity_index/` et écrit `reports/similarity.json`.
+3. Committer `reports/similarity.json`.
+4. Vérifier hors ligne : `HF_HUB_OFFLINE=1 HF_HOME=$(mktemp -d) uv run pytest -q -m slow tests/unit/test_minilm_offline.py`, puis `make serve` et `curl -s localhost:8000/health`.
