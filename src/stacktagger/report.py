@@ -69,6 +69,7 @@ class ReportSources:
     fallback: str | None  # next serving model with a Test report
     batch_key: str  # f"batch_{cfg.evaluation.latency.batch_size}"
     val_candidates: dict[str, int]  # configurations compared on Val, per model
+    val_epochs: int | None  # DistilBERT epochs evaluated on Val by early stopping
     encoder_size_mb: dict[str, float]  # size of models/<m>/encoder/ when present locally
     config_facts: dict[str, Any]  # DistilBERT params, latency protocol, paths (from cfg)
     warnings: tuple[str, ...]  # consistency problems, shown in the report
@@ -231,15 +232,17 @@ def _evaluated_epochs(
     return sum(min(int(s["best_epoch"]) + int(patience), int(max_epochs)) for s in per_seed)
 
 
-def _val_candidates(
-    cfg: Config, history: list[dict[str, Any]] | None, val: dict[str, Any]
-) -> dict[str, int]:
+def _val_candidates(cfg: Config, experiments: dict[str, Any] | None) -> dict[str, int]:
+    """Configurations compared on Val: grid size, or DistilBERT configurations of issue #8.
+
+    DistilBERT is left out when the experiments export is missing (count unknown).
+    """
     candidates: dict[str, int] = {}
     for name, params in cfg.models.items():
         if name == CURVES_MODEL:
-            epochs = _evaluated_epochs(history, val, params)
-            if epochs is not None:
-                candidates[name] = epochs
+            configs = (experiments or {}).get("configs")
+            if configs:
+                candidates[name] = len(configs)
         else:
             candidates[name] = _search_size(params.get("search"))
     return candidates
@@ -271,6 +274,9 @@ def _config_facts(cfg: Config) -> dict[str, Any]:
             }
             for name, params in cfg.models.items()
             if isinstance(params.get("search"), dict)
+        },
+        "n_jobs": {
+            name: params["n_jobs"] for name, params in cfg.models.items() if "n_jobs" in params
         },
         "latency": {
             "n_warmup": latency.n_warmup,
@@ -308,7 +314,8 @@ def load_sources(cfg: Config) -> ReportSources:
         recommended=serving.default_model,
         fallback=_fallback(serving.models, serving.default_model, test),
         batch_key=f"batch_{cfg.evaluation.latency.batch_size}",
-        val_candidates=_val_candidates(cfg, history, val),
+        val_candidates=_val_candidates(cfg, experiments),
+        val_epochs=_evaluated_epochs(history, val, cfg.models.get(CURVES_MODEL, {})),
         encoder_size_mb=_encoder_sizes(cfg, test),
         config_facts=_config_facts(cfg),
         warnings=tuple(warnings),
@@ -544,7 +551,10 @@ RECOMMENDATION_ROWS: tuple[tuple[str, tuple[str, ...], bool, str], ...] = (
     ("LRAP", ("ranking", "lrap"), True, ".3f"),
     ("Latence p50 1 titre (ms)", LATENCY_SINGLE_P50, False, ".3g"),
     ("Taille (Mo)", MODEL_SIZE, False, ".3g"),
-    ("Entraînement (s)", ("ops", "train_time_s"), False, ".1f"),
+)  # no training time: minilm_linear's is the head alone on cached embeddings (not comparable)
+UNROUNDED_GAPS_NOTE = (
+    "Écarts calculés sur les valeurs non arrondies des JSON : soustraire les valeurs affichées "
+    "peut donner une unité de différence sur la dernière décimale."
 )
 RANKING_LABELS = {"precision_at_1": "P@1", "recall_at_3": f"R@{RANKING_K}"}
 
@@ -699,6 +709,29 @@ def _first(sources: ReportSources, *path: str) -> Any:
     return next((v for d in sources.test.values() if (v := _get(d, *path)) is not None), None)
 
 
+def _metrics_legend(n_seeds: int) -> list[str]:
+    return [
+        "Lecture des colonnes :",
+        "",
+        "- micro-F1 : F1 calculé sur toutes les paires (question, tag) à la fois ; c'est la "
+        "métrique principale.",
+        "- macro-F1 : moyenne des F1 par tag ; chaque tag pèse autant, qu'il soit rare ou "
+        "fréquent.",
+        "- samples-F1 : moyenne des F1 calculés question par question.",
+        "- Hamming : part des cases (question, tag) mal prédites ; plus bas = mieux.",
+        "- P@k : part de vrais tags parmi les k premiers tags du classement "
+        f"(k = 1 ou {RANKING_K}).",
+        "- R@k : part des vrais tags de la question retrouvés dans les k premiers "
+        f"(k = {RANKING_K}).",
+        "- LRAP : qualité de tout le classement ; 1 quand les vrais tags sont tous classés "
+        "devant les autres.",
+        "- IC95 : intervalle de confiance à 95 % du micro-F1, par bootstrap des questions du Test.",
+        f"- Entraînement : durée mesurée, non comparable d'un modèle à l'autre : total des "
+        f"{n_seeds} seeds pour {CURVES_MODEL}, tête seule pour minilm_linear quand ses "
+        "embeddings étaient en cache (calcul des embeddings non compté).",
+    ]
+
+
 def _section_results(
     sources: ReportSources, figures: dict[str, Path], report_path: Path
 ) -> list[str]:
@@ -721,6 +754,8 @@ def _section_results(
         f"({_first(sources, 'robustness', 'n_resamples')} tirages) ; latences mesurées sur "
         f"`{_first(sources, 'ops', 'latency_device')}`. En gras : meilleure valeur de chaque "
         "colonne (la plus basse pour Hamming, latences et taille). Trié par micro-F1 décroissant.",
+        "",
+        *_metrics_legend(len(sources.config_facts["distilbert"].get("seeds", []))),
     ]
     if hamming is not None and hamming != micro:
         body += [
@@ -778,19 +813,32 @@ def _noise_lines(noise: NoiseAssessment, n_models: int) -> list[str]:
     return lines
 
 
+def _configurations(count: int) -> str:
+    return f"{count} configuration{'s' if count > 1 else ''}"
+
+
 def _candidates_detail(sources: ReportSources, name: str) -> str:
     count = sources.val_candidates[name]
     search = sources.config_facts["search"].get(name)
     if search:
         detail = " × ".join(f"{n} {key}" for key, n in search.items())
-        return f"{_label(name)} : {count} ({detail})"
+        return f"{_label(name)} : {_configurations(count)} ({detail})"
     if name == CURVES_MODEL:
-        n_seeds = len(sources.config_facts["distilbert"].get("seeds", []))
-        return (
-            f"{_label(name)} : {count} (epochs évaluées par l'arrêt anticipé sur "
-            f"{n_seeds} seeds, puis choix de la meilleure seed)"
+        n_seeds = (sources.experiments or {}).get("n_seeds") or len(
+            sources.config_facts["distilbert"].get("seeds", [])
         )
-    return f"{_label(name)} : {count} (aucune recherche)"
+        url = ISSUE_URL.format(number=EXPERIMENTS_ISSUE)
+        epochs = (
+            ""
+            if sources.val_epochs is None
+            else f", soit {sources.val_epochs} epochs évaluées pour la configuration retenue"
+        )
+        return (
+            f"{_label(name)} : {_configurations(count)} × {n_seeds} seeds "
+            f"([issue #{EXPERIMENTS_ISSUE}]({url})), epoch retenue par l'arrêt anticipé sur "
+            f"Val{epochs}, puis choix de la meilleure seed"
+        )
+    return f"{_label(name)} : {_configurations(count)} (aucune recherche)"
 
 
 def _candidates_lines(sources: ReportSources, gaps: list[Gap]) -> list[str]:
@@ -801,26 +849,37 @@ def _candidates_lines(sources: ReportSources, gaps: list[Gap]) -> list[str]:
     gap_order = " < ".join(_label(n) for n in by_gap)
     lines = [
         "",
-        "Configurations comparées sur Val, en plus des seuils par tag : "
-        + " ; ".join(details)
-        + ".",
+        "Choix faits sur Val, en plus des seuils par tag (nombre de configurations "
+        "comparées) : " + " ; ".join(details) + ".",
     ]
     if follows:
         return [
             *lines,
             "",
-            f"L'ordre des écarts ({gap_order}) suit le nombre de configurations "
-            "comparées sur Val : c'est cohérent avec une malédiction du gagnant (plus on "
-            "choisit sur Val, plus le score Val du modèle retenu est optimiste).",
+            f"L'ordre des écarts ({gap_order}) suit le nombre de choix faits sur Val : c'est "
+            "cohérent avec une malédiction du gagnant (plus on choisit sur Val, plus le score "
+            "Val du modèle retenu est optimiste).",
         ]
     cand_order = " < ".join(_label(n) for n in by_candidates)
-    return [
-        *lines,
-        "",
-        f"**Attention :** l'ordre des écarts ({gap_order}) ne suit pas "
-        f"l'ordre du nombre de configurations comparées sur Val ({cand_order}). Le nombre "
-        "de choix faits sur Val n'explique donc pas seul l'ordre des écarts.",
-    ]
+    warning = (
+        f"**Attention :** l'ordre des écarts ({gap_order}) ne suit pas l'ordre du nombre de "
+        f"configurations comparées sur Val ({cand_order}). Le nombre de choix faits sur Val "
+        "n'explique donc pas seul l'ordre des écarts."
+    )
+    if CURVES_MODEL in by_gap:
+        without = {m: n for m, n in sources.val_candidates.items() if m != CURVES_MODEL}
+        holds_without = not _order_follows_candidates(gaps, without)[0]
+        understated = (
+            "le décompte en configurations sous-estime les choix faits sur Val (il choisit "
+            "aussi l'epoch et la seed)"
+        )
+        warning += (
+            f" Ce constat tient même en écartant {_label(CURVES_MODEL)}, dont {understated}."
+            if holds_without
+            else f" Ce constat est fragile : il ne tient que par {_label(CURVES_MODEL)}, dont "
+            f"{understated}."
+        )
+    return [*lines, "", warning]
 
 
 def _section_val_test(sources: ReportSources) -> list[str]:
@@ -865,7 +924,8 @@ def _section_val_test(sources: ReportSources) -> list[str]:
         "",
         "Écart positif : le modèle est moins bon sur le Test que sur le Val. Écart relatif à "
         "M0 = écart du modèle − écart de naive. La Val a servi au réglage (seuils, "
-        "hyperparamètres, arrêt anticipé) : elle n'est pas un argument de comparaison.",
+        "hyperparamètres, arrêt anticipé) : elle n'est pas un argument de comparaison. "
+        + UNROUNDED_GAPS_NOTE,
         "",
     ]
     noise = _noise_assessment(gaps)
@@ -1039,14 +1099,22 @@ def _ranking_argument(f: RecommendationFacts) -> str:
     return _verified(False, f"{text} {rec} n'est pas devant en {_join(behind)}.")
 
 
-def _latency_argument(f: RecommendationFacts) -> str:
+def _latency_argument(f: RecommendationFacts, n_jobs: dict[str, Any]) -> str:
     rec, fb = f.recommended, f.fallback
     values = (
         f"p50 sur 1 titre : {_fmt(f.latency[rec], '.3g')} ms pour {rec}, "
         f"{_fmt(f.latency[fb], '.3g')} ms pour {fb}"
     )
     if f.faster == rec and f.latency_ratio is not None:
-        return f"(c) Latence : {rec} est ×{f.latency_ratio:.1f} plus rapide ({values})."
+        text = f"(c) Latence : {rec} est ×{f.latency_ratio:.1f} plus rapide ({values})."
+        if n_jobs.get(fb) not in (None, 1):
+            text += (
+                f" Réserve, à confirmer : {fb} est configuré avec `n_jobs: {n_jobs[fb]}` "
+                f"(`configs/config.yaml`, `models.{fb}`) ; le coût de parallélisation payé à "
+                "chaque appel n'est pas mesuré et peut expliquer une partie de sa latence. Le "
+                "départage repose d'abord sur le classement (b), la latence ne vient qu'ensuite."
+            )
+        return text
     return _verified(False, f"(c) Latence : {rec} n'est pas plus rapide ({values}).")
 
 
@@ -1104,11 +1172,13 @@ def _section_recommendation(sources: ReportSources) -> list[str]:
         "",
         *_table(["Métrique (Test)", rec, fb, f"écart ({rec} − {fb})", "avantage"], rows),
         "",
+        UNROUNDED_GAPS_NOTE,
+        "",
         "Argumentaire :",
         "",
         f"- {_quality_argument(f)}",
         f"- {_ranking_argument(f)}",
-        f"- {_latency_argument(f)}",
+        f"- {_latency_argument(f, sources.config_facts['n_jobs'])}",
         f"- {_size_argument(f, sources.encoder_size_mb.get(rec))}",
         "",
         conclusion,
@@ -1308,7 +1378,9 @@ def _section_measures(sources: ReportSources) -> list[str]:
         f"- Temps d'entraînement : {CURVES_MODEL} = total des {n_seeds} seeds ; "
         "minilm_linear = la tête seule quand le cache d'embeddings existait (sinon "
         f"l'encodage est inclus). Devices bruts d'entraînement : {train_devices}.",
-        "- Le Test est évalué une seule fois par `make evaluate`, sans aucun réglage ensuite.",
+        "- Test : aucun réglage n'a suivi l'évaluation par `make evaluate` ; une nouvelle passe "
+        "ne peut changer que les mesures d'exploitation (taille, latences, durée "
+        "d'entraînement), pas les métriques de qualité.",
     ]
 
 

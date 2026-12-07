@@ -63,14 +63,23 @@ def test_search_budgets_are_counted_from_the_config(report_project):
     assert candidates["naive"] == 1
     assert candidates["tfidf_linear"] == 10  # 2 classifiers x 5 C
     assert candidates["minilm_linear"] == 4
-    assert candidates["distilbert"] == 13  # epochs evaluated in history.json
+    assert candidates["distilbert"] == 3  # configurations of distilbert_experiments.json
+
+
+def test_distilbert_evaluated_epochs_are_read_from_the_history(report_project):
+    assert load_sources(report_project).val_epochs == 13  # rows of history.json
+
+
+def test_distilbert_candidates_are_unknown_without_the_experiments(report_project):
+    report_project.paths.distilbert_experiments.unlink()
+    assert "distilbert" not in load_sources(report_project).val_candidates
 
 
 def test_distilbert_candidates_without_history_use_best_epoch_plus_patience(report_project):
     (report_project.paths.models_dir / "distilbert" / "history.json").unlink()
     sources = load_sources(report_project)
     assert sources.history is None
-    assert sources.val_candidates["distilbert"] == (1 + 3) + (2 + 3) + (1 + 3)
+    assert sources.val_epochs == (1 + 3) + (2 + 3) + (1 + 3)
 
 
 def test_unreadable_or_unknown_version_report_is_skipped_with_a_warning(report_project, caplog):

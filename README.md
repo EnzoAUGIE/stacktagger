@@ -109,6 +109,18 @@ Bloc recopié à l'identique de [`reports/comparison.md`](reports/comparison.md)
 
 n = 539 questions de Test ; IC95 bootstrap (1000 tirages) ; latences mesurées sur `cpu`. En gras : meilleure valeur de chaque colonne (la plus basse pour Hamming, latences et taille). Trié par micro-F1 décroissant.
 
+Lecture des colonnes :
+
+- micro-F1 : F1 calculé sur toutes les paires (question, tag) à la fois ; c'est la métrique principale.
+- macro-F1 : moyenne des F1 par tag ; chaque tag pèse autant, qu'il soit rare ou fréquent.
+- samples-F1 : moyenne des F1 calculés question par question.
+- Hamming : part des cases (question, tag) mal prédites ; plus bas = mieux.
+- P@k : part de vrais tags parmi les k premiers tags du classement (k = 1 ou 3).
+- R@k : part des vrais tags de la question retrouvés dans les k premiers (k = 3).
+- LRAP : qualité de tout le classement ; 1 quand les vrais tags sont tous classés devant les autres.
+- IC95 : intervalle de confiance à 95 % du micro-F1, par bootstrap des questions du Test.
+- Entraînement : durée mesurée, non comparable d'un modèle à l'autre : total des 3 seeds pour distilbert, tête seule pour minilm_linear quand ses embeddings étaient en cache (calcul des embeddings non compté).
+
 Le Hamming loss le plus bas est celui de M0 naive, qui n'a pas le meilleur micro-F1 : sur 30 tags, la plupart des cases valent 0, si bien qu'un modèle qui prédit peu de tags obtient un Hamming bas. Cette métrique ne départage pas les modèles.
 <!-- END:test-results -->
 

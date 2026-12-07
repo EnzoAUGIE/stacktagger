@@ -125,13 +125,13 @@ def test_val_test_block_flags_an_order_not_explained_by_the_val_choices(
 ):
     block = _block(_render(sources, figures, report_path), "val-test")
     assert "ne suit pas" in block
-    candidates = {**sources.val_candidates, "minilm_linear": 12}
+    candidates = {**sources.val_candidates, "minilm_linear": 12, "distilbert": 20}
     block = _block(
         _render(dataclasses.replace(sources, val_candidates=candidates), figures, report_path),
         "val-test",
     )
     assert "ne suit pas" not in block
-    assert "suit le nombre de configurations comparées sur Val" in block
+    assert "suit le nombre de choix faits sur Val" in block
 
 
 def test_recommendation_argues_on_test_only(sources, figures, report_path):
@@ -237,3 +237,51 @@ def test_error_analysis_section_without_its_json(sources, figures, report_path):
     assert "<!-- BEGIN:error-analysis -->" not in markdown
     section = markdown.split("## 11.")[1].split("## 12.")[0]
     assert "make error-analysis" in section
+
+
+def test_results_block_defines_every_metric_of_the_table(sources, figures, report_path):
+    block = _block(_render(sources, figures, report_path), "test-results")
+    legend = block.split("Lecture des colonnes")[1]
+    for term in ("micro-F1", "macro-F1", "samples-F1", "Hamming", "P@k", "R@k", "LRAP", "IC95"):
+        assert f"{term} :" in legend, term
+    training = next(line for line in legend.splitlines() if line.startswith("- Entraînement"))
+    assert "non comparable" in training and "embeddings" in training
+
+
+@pytest.mark.parametrize("marker", ["val-test", "recommendation"])
+def test_gap_tables_say_gaps_come_from_unrounded_values(sources, figures, report_path, marker):
+    block = _block(_render(sources, figures, report_path), marker)
+    assert "Écarts calculés sur les valeurs non arrondies des JSON" in block
+
+
+def test_recommendation_does_not_compare_training_times(sources, figures, report_path):
+    # minilm_linear's train_time_s is the head alone with cached embeddings: not comparable.
+    block = _block(_render(sources, figures, report_path), "recommendation")
+    assert "Entraînement" not in block
+    assert "entraînement" not in block
+
+
+def test_latency_argument_carries_the_parallelism_reserve(sources, figures, report_path):
+    block = _block(_render(sources, figures, report_path), "recommendation")
+    latency = next(line for line in block.splitlines() if line.startswith("- (c)"))
+    assert "plus rapide" in latency
+    assert "`n_jobs: -1`" in latency  # configs/config.yaml, models.tfidf_linear
+    assert "à confirmer" in latency
+    assert "repose d'abord sur le classement" in latency
+
+
+def test_val_choices_count_distilbert_configurations_not_epochs(sources, figures, report_path):
+    block = _block(_render(sources, figures, report_path), "val-test")
+    choices = next(line for line in block.splitlines() if line.startswith("Choix faits sur Val"))
+    # 3 configurations in the experiments fixture, 3 seeds, 13 epochs in the history fixture.
+    assert "M2 distilbert : 3 configurations × 3 seeds" in choices
+    assert "13 epochs évaluées" in choices
+    assert "Configurations comparées" not in block
+
+
+def test_an_order_broken_only_by_distilbert_is_called_fragile(sources, figures, report_path):
+    candidates = {"naive": 1, "tfidf_linear": 2, "minilm_linear": 4, "distilbert": 3}
+    sources = dataclasses.replace(sources, val_candidates=candidates)
+    block = _block(_render(sources, figures, report_path), "val-test")
+    assert "ne suit pas" in block
+    assert "Ce constat est fragile : il ne tient que par M2 distilbert" in block

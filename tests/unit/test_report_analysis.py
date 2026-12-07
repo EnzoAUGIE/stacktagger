@@ -74,12 +74,12 @@ def test_gap_order_versus_number_of_val_candidates(sources):
     follows, by_gap, by_candidates = _order_follows_candidates(
         _val_test_gaps(sources), sources.val_candidates
     )
-    # minilm_linear compares 4 C, tfidf_linear 10 configurations: the orders differ.
+    # distilbert 3 configurations, minilm_linear 4 C, tfidf_linear 10: the orders differ.
     assert follows is False
     assert by_gap == ["naive", "tfidf_linear", "minilm_linear", "distilbert"]
-    assert by_candidates == ["naive", "minilm_linear", "tfidf_linear", "distilbert"]
+    assert by_candidates == ["naive", "distilbert", "minilm_linear", "tfidf_linear"]
 
-    candidates = {**sources.val_candidates, "minilm_linear": 12}
+    candidates = {**sources.val_candidates, "minilm_linear": 12, "distilbert": 20}
     follows, _, _ = _order_follows_candidates(_val_test_gaps(sources), candidates)
     assert follows is True
 

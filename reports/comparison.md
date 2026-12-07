@@ -35,6 +35,18 @@ Un seul split au niveau `post_id`, partagé par tous les modèles.
 
 n = 539 questions de Test ; IC95 bootstrap (1000 tirages) ; latences mesurées sur `cpu`. En gras : meilleure valeur de chaque colonne (la plus basse pour Hamming, latences et taille). Trié par micro-F1 décroissant.
 
+Lecture des colonnes :
+
+- micro-F1 : F1 calculé sur toutes les paires (question, tag) à la fois ; c'est la métrique principale.
+- macro-F1 : moyenne des F1 par tag ; chaque tag pèse autant, qu'il soit rare ou fréquent.
+- samples-F1 : moyenne des F1 calculés question par question.
+- Hamming : part des cases (question, tag) mal prédites ; plus bas = mieux.
+- P@k : part de vrais tags parmi les k premiers tags du classement (k = 1 ou 3).
+- R@k : part des vrais tags de la question retrouvés dans les k premiers (k = 3).
+- LRAP : qualité de tout le classement ; 1 quand les vrais tags sont tous classés devant les autres.
+- IC95 : intervalle de confiance à 95 % du micro-F1, par bootstrap des questions du Test.
+- Entraînement : durée mesurée, non comparable d'un modèle à l'autre : total des 3 seeds pour distilbert, tête seule pour minilm_linear quand ses embeddings étaient en cache (calcul des embeddings non compté).
+
 Le Hamming loss le plus bas est celui de M0 naive, qui n'a pas le meilleur micro-F1 : sur 30 tags, la plupart des cases valent 0, si bien qu'un modèle qui prédit peu de tags obtient un Hamming bas. Cette métrique ne départage pas les modèles.
 <!-- END:test-results -->
 
@@ -51,7 +63,7 @@ Le Hamming loss le plus bas est celui de M0 naive, qui n'a pas le meilleur micro
 | M2 distilbert | 0.644 | 0.589 | +0.055 | +0.078 |
 | M2 distilbert (moyenne des 3 seeds ± std) | 0.641 ± 0.003 | 0.589 | +0.051 | +0.075 |
 
-Écart positif : le modèle est moins bon sur le Test que sur le Val. Écart relatif à M0 = écart du modèle − écart de naive. La Val a servi au réglage (seuils, hyperparamètres, arrêt anticipé) : elle n'est pas un argument de comparaison.
+Écart positif : le modèle est moins bon sur le Test que sur le Val. Écart relatif à M0 = écart du modèle − écart de naive. La Val a servi au réglage (seuils, hyperparamètres, arrêt anticipé) : elle n'est pas un argument de comparaison. Écarts calculés sur les valeurs non arrondies des JSON : soustraire les valeurs affichées peut donner une unité de différence sur la dernière décimale.
 
 M0 naive ne fait aucune recherche d'hyperparamètres (seuls ses seuils par tag sont réglés sur Val, comme pour les 4 modèles) : son écart de -0.023 (meilleur sur le Test que sur le Val) donne l'ordre de grandeur du bruit d'échantillonnage entre Val et Test, soit |écart M0| = 0.023.
 
@@ -63,9 +75,9 @@ La baisse de M1 tfidf_linear reste du même ordre que cette variation, alors que
 
 Règle appliquée : un écart « dépasse » le bruit quand il est strictement supérieur à |écart M0|. Un seul tirage Val/Test : c'est un ordre de grandeur, pas un test.
 
-Configurations comparées sur Val, en plus des seuils par tag : M0 naive : 1 (aucune recherche) ; M3 minilm_linear : 4 (4 C) ; M1 tfidf_linear : 10 (2 classifiers × 5 C) ; M2 distilbert : 46 (epochs évaluées par l'arrêt anticipé sur 3 seeds, puis choix de la meilleure seed).
+Choix faits sur Val, en plus des seuils par tag (nombre de configurations comparées) : M0 naive : 1 configuration (aucune recherche) ; M2 distilbert : 3 configurations × 3 seeds ([issue #8](https://github.com/EnzoAUGIE/stacktagger/issues/8)), epoch retenue par l'arrêt anticipé sur Val, soit 46 epochs évaluées pour la configuration retenue, puis choix de la meilleure seed ; M3 minilm_linear : 4 configurations (4 C) ; M1 tfidf_linear : 10 configurations (2 classifiers × 5 C).
 
-**Attention :** l'ordre des écarts (M0 naive < M1 tfidf_linear < M3 minilm_linear < M2 distilbert) ne suit pas l'ordre du nombre de configurations comparées sur Val (M0 naive < M3 minilm_linear < M1 tfidf_linear < M2 distilbert). Le nombre de choix faits sur Val n'explique donc pas seul l'ordre des écarts.
+**Attention :** l'ordre des écarts (M0 naive < M1 tfidf_linear < M3 minilm_linear < M2 distilbert) ne suit pas l'ordre du nombre de configurations comparées sur Val (M0 naive < M2 distilbert < M3 minilm_linear < M1 tfidf_linear). Le nombre de choix faits sur Val n'explique donc pas seul l'ordre des écarts. Ce constat tient même en écartant M2 distilbert, dont le décompte en configurations sous-estime les choix faits sur Val (il choisit aussi l'epoch et la seed).
 <!-- END:val-test -->
 
 ## 4. Significativité
@@ -130,13 +142,14 @@ Une question du Test porte en moyenne 1.343 labels. P@3 divise toujours par 3 : 
 | LRAP | 0.768 | 0.714 | +0.054 | minilm_linear |
 | Latence p50 1 titre (ms) | 5.55 | 42.5 | -37 | minilm_linear |
 | Taille (Mo) | 91.9 | 41.5 | +50.4 | tfidf_linear |
-| Entraînement (s) | 0.5 | 9.7 | -9.2 | minilm_linear |
+
+Écarts calculés sur les valeurs non arrondies des JSON : soustraire les valeurs affichées peut donner une unité de différence sur la dernière décimale.
 
 Argumentaire :
 
 - (a) Qualité : micro-F1 Test statistiquement à égalité, les IC95 se recouvrent ([0.589, 0.644] pour minilm_linear, [0.590, 0.655] pour tfidf_linear) ; sur le micro-F1, tfidf_linear est légèrement devant (0.621 contre 0.616, écart 0.005).
 - (b) Départage par les métriques de classement, qui correspondent à l'usage produit (suggérer 3 tags) : P@1 0.698 contre 0.662 ; R@3 0.807 contre 0.725 (minilm_linear contre tfidf_linear). Avantage minilm_linear.
-- (c) Latence : minilm_linear est ×7.7 plus rapide (p50 sur 1 titre : 5.55 ms pour minilm_linear, 42.5 ms pour tfidf_linear).
+- (c) Latence : minilm_linear est ×7.7 plus rapide (p50 sur 1 titre : 5.55 ms pour minilm_linear, 42.5 ms pour tfidf_linear). Réserve, à confirmer : tfidf_linear est configuré avec `n_jobs: -1` (`configs/config.yaml`, `models.tfidf_linear`) ; le coût de parallélisation payé à chaque appel n'est pas mesuré et peut expliquer une partie de sa latence. Le départage repose d'abord sur le classement (b), la latence ne vient qu'ensuite.
 - (d) Compromis assumé : minilm_linear est ×2.2 plus volumineux (91.9 Mo contre 41.5 Mo, dont 91.8 Mo pour l'encodeur pré-entraîné embarqué (`models/minilm_linear/encoder/`)).
 
 Conclusion : à qualité Test statistiquement équivalente, minilm_linear est préféré pour son classement et sa latence, au prix de sa taille ; tfidf_linear reste le repli.
@@ -197,4 +210,4 @@ Enseignements rédigés par le code du notebook [`notebooks/02_error_analysis.ip
 - IC95 : bootstrap percentile du micro-F1 (1000 tirages des questions du Test, confiance 0.95).
 - Taille : somme des fichiers de `models/<modèle>/` en octets / 1e6 (pour un modèle à encodeur pré-entraîné, l'encodeur embarqué est compris).
 - Temps d'entraînement : distilbert = total des 3 seeds ; minilm_linear = la tête seule quand le cache d'embeddings existait (sinon l'encodage est inclus). Devices bruts d'entraînement : distilbert `mps`, minilm_linear `mps:0`, naive `cpu`, tfidf_linear `cpu`.
-- Le Test est évalué une seule fois par `make evaluate`, sans aucun réglage ensuite.
+- Test : aucun réglage n'a suivi l'évaluation par `make evaluate` ; une nouvelle passe ne peut changer que les mesures d'exploitation (taille, latences, durée d'entraînement), pas les métriques de qualité.
