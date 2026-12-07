@@ -193,6 +193,7 @@ Contrôle : micro-F1 recalculés depuis les modèles sauvegardés identiques aux
 - **Données de 2009** : tags et vocabulaire de l'époque (`iphone`, `apache-flex`, `actionscript-3`) ; les technologies récentes sont absentes. Anglais seul.
 - **Top-30 seulement** : 1 036 questions sur 4 609 n'ont aucun de ces tags et sont exclues de l'entraînement et de l'évaluation (elles restent dans l'index de similarité). <!-- source: docs/adr/0001-espace-de-labels-top-30.md ; docs/EDA_FINDINGS.md#3 -->
 - **Titres seuls** : le corps des questions n'est pas utilisé.
+- DistilBERT n'est pas reproductible au bit près sur MPS (non-déterminisme GPU malgré les seeds, vérifié depuis un clone neuf, voir issue #25) ; les modèles naive, tfidf_linear et minilm_linear le sont, ainsi que la recherche de similarité.
 - **P@3 plafonné** : une question du Test porte en moyenne 1.343 labels ; même un classement parfait ne dépasse pas une P@3 de 0.443 sur ce Test. <!-- source: reports/comparison.md#7 -->
 - **Petit Test** : 539 questions. D'où des IC95 larges (micro-F1 de minilm_linear : [0.589, 0.644]) et des écarts entre modèles souvent non significatifs. <!-- source: reports/metrics/*.json#n_samples ; reports/comparison.md#test-results -->
 - **Recouvrement d'IC95 plutôt qu'un test apparié** : un bootstrap apparié (mêmes questions rééchantillonnées pour les deux modèles) serait plus juste.
