@@ -1,0 +1,1088 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-12-07T17:29:26Z",
+  "split": "test",
+  "n_questions": 539,
+  "models": [
+    "naive",
+    "tfidf_linear",
+    "minilm_linear",
+    "distilbert"
+  ],
+  "metrics_match": {
+    "naive": true,
+    "tfidf_linear": true,
+    "minilm_linear": true,
+    "distilbert": true
+  },
+  "correlated_confusions": [
+    {
+      "group": [
+        "c#",
+        ".net",
+        "asp.net"
+      ],
+      "model": "naive",
+      "true": "c#",
+      "predicted": ".net",
+      "count": 1,
+      "rate": 0.013157894736842105
+    },
+    {
+      "group": [
+        "c#",
+        ".net",
+        "asp.net"
+      ],
+      "model": "naive",
+      "true": "c#",
+      "predicted": "asp.net",
+      "count": 4,
+      "rate": 0.05263157894736842
+    },
+    {
+      "group": [
+        "c#",
+        ".net",
+        "asp.net"
+      ],
+      "model": "naive",
+      "true": ".net",
+      "predicted": "c#",
+      "count": 0,
+      "rate": 0.0
+    },
+    {
+      "group": [
+        "c#",
+        ".net",
+        "asp.net"
+      ],
+      "model": "naive",
+      "true": ".net",
+      "predicted": "asp.net",
+      "count": 3,
+      "rate": 0.08571428571428572
+    },
+    {
+      "group": [
+        "c#",
+        ".net",
+        "asp.net"
+      ],
+      "model": "naive",
+      "true": "asp.net",
+      "predicted": "c#",
+      "count": 0,
+      "rate": 0.0
+    },
+    {
+      "group": [
+        "c#",
+        ".net",
+        "asp.net"
+      ],
+      "model": "naive",
+      "true": "asp.net",
+      "predicted": ".net",
+      "count": 2,
+      "rate": 0.05714285714285714
+    },
+    {
+      "group": [
+        "javascript",
+        "jquery",
+        "ajax"
+      ],
+      "model": "naive",
+      "true": "javascript",
+      "predicted": "jquery",
+      "count": 0,
+      "rate": 0.0
+    },
+    {
+      "group": [
+        "javascript",
+        "jquery",
+        "ajax"
+      ],
+      "model": "naive",
+      "true": "javascript",
+      "predicted": "ajax",
+      "count": 0,
+      "rate": 0.0
+    },
+    {
+      "group": [
+        "javascript",
+        "jquery",
+        "ajax"
+      ],
+      "model": "naive",
+      "true": "jquery",
+      "predicted": "javascript",
+      "count": 0,
+      "rate": 0.0
+    },
+    {
+      "group": [
+        "javascript",
+        "jquery",
+        "ajax"
+      ],
+      "model": "naive",
+      "true": "jquery",
+      "predicted": "ajax",
+      "count": 0,
+      "rate": 0.0
+    },
+    {
+      "group": [
+        "javascript",
+        "jquery",
+        "ajax"
+      ],
+      "model": "naive",
+      "true": "ajax",
+      "predicted": "javascript",
+      "count": 0,
+      "rate": 0.0
+    },
+    {
+      "group": [
+        "javascript",
+        "jquery",
+        "ajax"
+      ],
+      "model": "naive",
+      "true": "ajax",
+      "predicted": "jquery",
+      "count": 0,
+      "rate": 0.0
+    },
+    {
+      "group": [
+        "iphone",
+        "objective-c"
+      ],
+      "model": "naive",
+      "true": "iphone",
+      "predicted": "objective-c",
+      "count": 0,
+      "rate": 0.0
+    },
+    {
+      "group": [
+        "iphone",
+        "objective-c"
+      ],
+      "model": "naive",
+      "true": "objective-c",
+      "predicted": "iphone",
+      "count": 1,
+      "rate": 0.05555555555555555
+    },
+    {
+      "group": [
+        "mysql",
+        "php",
+        "sql"
+      ],
+      "model": "naive",
+      "true": "mysql",
+      "predicted": "php",
+      "count": 0,
+      "rate": 0.0
+    },
+    {
+      "group": [
+        "mysql",
+        "php",
+        "sql"
+      ],
+      "model": "naive",
+      "true": "mysql",
+      "predicted": "sql",
+      "count": 0,
+      "rate": 0.0
+    },
+    {
+      "group": [
+        "mysql",
+        "php",
+        "sql"
+      ],
+      "model": "naive",
+      "true": "php",
+      "predicted": "mysql",
+      "count": 1,
+      "rate": 0.014084507042253521
+    },
+    {
+      "group": [
+        "mysql",
+        "php",
+        "sql"
+      ],
+      "model": "naive",
+      "true": "php",
+      "predicted": "sql",
+      "count": 0,
+      "rate": 0.0
+    },
+    {
+      "group": [
+        "mysql",
+        "php",
+        "sql"
+      ],
+      "model": "naive",
+      "true": "sql",
+      "predicted": "mysql",
+      "count": 0,
+      "rate": 0.0
+    },
+    {
+      "group": [
+        "mysql",
+        "php",
+        "sql"
+      ],
+      "model": "naive",
+      "true": "sql",
+      "predicted": "php",
+      "count": 0,
+      "rate": 0.0
+    },
+    {
+      "group": [
+        "c#",
+        ".net",
+        "asp.net"
+      ],
+      "model": "tfidf_linear",
+      "true": "c#",
+      "predicted": ".net",
+      "count": 2,
+      "rate": 0.02631578947368421
+    },
+    {
+      "group": [
+        "c#",
+        ".net",
+        "asp.net"
+      ],
+      "model": "tfidf_linear",
+      "true": "c#",
+      "predicted": "asp.net",
+      "count": 3,
+      "rate": 0.039473684210526314
+    },
+    {
+      "group": [
+        "c#",
+        ".net",
+        "asp.net"
+      ],
+      "model": "tfidf_linear",
+      "true": ".net",
+      "predicted": "c#",
+      "count": 1,
+      "rate": 0.02857142857142857
+    },
+    {
+      "group": [
+        "c#",
+        ".net",
+        "asp.net"
+      ],
+      "model": "tfidf_linear",
+      "true": ".net",
+      "predicted": "asp.net",
+      "count": 3,
+      "rate": 0.08571428571428572
+    },
+    {
+      "group": [
+        "c#",
+        ".net",
+        "asp.net"
+      ],
+      "model": "tfidf_linear",
+      "true": "asp.net",
+      "predicted": "c#",
+      "count": 2,
+      "rate": 0.05714285714285714
+    },
+    {
+      "group": [
+        "c#",
+        ".net",
+        "asp.net"
+      ],
+      "model": "tfidf_linear",
+      "true": "asp.net",
+      "predicted": ".net",
+      "count": 1,
+      "rate": 0.02857142857142857
+    },
+    {
+      "group": [
+        "javascript",
+        "jquery",
+        "ajax"
+      ],
+      "model": "tfidf_linear",
+      "true": "javascript",
+      "predicted": "jquery",
+      "count": 0,
+      "rate": 0.0
+    },
+    {
+      "group": [
+        "javascript",
+        "jquery",
+        "ajax"
+      ],
+      "model": "tfidf_linear",
+      "true": "javascript",
+      "predicted": "ajax",
+      "count": 0,
+      "rate": 0.0
+    },
+    {
+      "group": [
+        "javascript",
+        "jquery",
+        "ajax"
+      ],
+      "model": "tfidf_linear",
+      "true": "jquery",
+      "predicted": "javascript",
+      "count": 0,
+      "rate": 0.0
+    },
+    {
+      "group": [
+        "javascript",
+        "jquery",
+        "ajax"
+      ],
+      "model": "tfidf_linear",
+      "true": "jquery",
+      "predicted": "ajax",
+      "count": 0,
+      "rate": 0.0
+    },
+    {
+      "group": [
+        "javascript",
+        "jquery",
+        "ajax"
+      ],
+      "model": "tfidf_linear",
+      "true": "ajax",
+      "predicted": "javascript",
+      "count": 0,
+      "rate": 0.0
+    },
+    {
+      "group": [
+        "javascript",
+        "jquery",
+        "ajax"
+      ],
+      "model": "tfidf_linear",
+      "true": "ajax",
+      "predicted": "jquery",
+      "count": 0,
+      "rate": 0.0
+    },
+    {
+      "group": [
+        "iphone",
+        "objective-c"
+      ],
+      "model": "tfidf_linear",
+      "true": "iphone",
+      "predicted": "objective-c",
+      "count": 1,
+      "rate": 0.02702702702702703
+    },
+    {
+      "group": [
+        "iphone",
+        "objective-c"
+      ],
+      "model": "tfidf_linear",
+      "true": "objective-c",
+      "predicted": "iphone",
+      "count": 1,
+      "rate": 0.05555555555555555
+    },
+    {
+      "group": [
+        "mysql",
+        "php",
+        "sql"
+      ],
+      "model": "tfidf_linear",
+      "true": "mysql",
+      "predicted": "php",
+      "count": 0,
+      "rate": 0.0
+    },
+    {
+      "group": [
+        "mysql",
+        "php",
+        "sql"
+      ],
+      "model": "tfidf_linear",
+      "true": "mysql",
+      "predicted": "sql",
+      "count": 1,
+      "rate": 0.041666666666666664
+    },
+    {
+      "group": [
+        "mysql",
+        "php",
+        "sql"
+      ],
+      "model": "tfidf_linear",
+      "true": "php",
+      "predicted": "mysql",
+      "count": 2,
+      "rate": 0.028169014084507043
+    },
+    {
+      "group": [
+        "mysql",
+        "php",
+        "sql"
+      ],
+      "model": "tfidf_linear",
+      "true": "php",
+      "predicted": "sql",
+      "count": 1,
+      "rate": 0.014084507042253521
+    },
+    {
+      "group": [
+        "mysql",
+        "php",
+        "sql"
+      ],
+      "model": "tfidf_linear",
+      "true": "sql",
+      "predicted": "mysql",
+      "count": 0,
+      "rate": 0.0
+    },
+    {
+      "group": [
+        "mysql",
+        "php",
+        "sql"
+      ],
+      "model": "tfidf_linear",
+      "true": "sql",
+      "predicted": "php",
+      "count": 1,
+      "rate": 0.047619047619047616
+    },
+    {
+      "group": [
+        "c#",
+        ".net",
+        "asp.net"
+      ],
+      "model": "minilm_linear",
+      "true": "c#",
+      "predicted": ".net",
+      "count": 1,
+      "rate": 0.013157894736842105
+    },
+    {
+      "group": [
+        "c#",
+        ".net",
+        "asp.net"
+      ],
+      "model": "minilm_linear",
+      "true": "c#",
+      "predicted": "asp.net",
+      "count": 4,
+      "rate": 0.05263157894736842
+    },
+    {
+      "group": [
+        "c#",
+        ".net",
+        "asp.net"
+      ],
+      "model": "minilm_linear",
+      "true": ".net",
+      "predicted": "c#",
+      "count": 0,
+      "rate": 0.0
+    },
+    {
+      "group": [
+        "c#",
+        ".net",
+        "asp.net"
+      ],
+      "model": "minilm_linear",
+      "true": ".net",
+      "predicted": "asp.net",
+      "count": 0,
+      "rate": 0.0
+    },
+    {
+      "group": [
+        "c#",
+        ".net",
+        "asp.net"
+      ],
+      "model": "minilm_linear",
+      "true": "asp.net",
+      "predicted": "c#",
+      "count": 3,
+      "rate": 0.08571428571428572
+    },
+    {
+      "group": [
+        "c#",
+        ".net",
+        "asp.net"
+      ],
+      "model": "minilm_linear",
+      "true": "asp.net",
+      "predicted": ".net",
+      "count": 5,
+      "rate": 0.14285714285714285
+    },
+    {
+      "group": [
+        "javascript",
+        "jquery",
+        "ajax"
+      ],
+      "model": "minilm_linear",
+      "true": "javascript",
+      "predicted": "jquery",
+      "count": 0,
+      "rate": 0.0
+    },
+    {
+      "group": [
+        "javascript",
+        "jquery",
+        "ajax"
+      ],
+      "model": "minilm_linear",
+      "true": "javascript",
+      "predicted": "ajax",
+      "count": 0,
+      "rate": 0.0
+    },
+    {
+      "group": [
+        "javascript",
+        "jquery",
+        "ajax"
+      ],
+      "model": "minilm_linear",
+      "true": "jquery",
+      "predicted": "javascript",
+      "count": 2,
+      "rate": 0.06060606060606061
+    },
+    {
+      "group": [
+        "javascript",
+        "jquery",
+        "ajax"
+      ],
+      "model": "minilm_linear",
+      "true": "jquery",
+      "predicted": "ajax",
+      "count": 0,
+      "rate": 0.0
+    },
+    {
+      "group": [
+        "javascript",
+        "jquery",
+        "ajax"
+      ],
+      "model": "minilm_linear",
+      "true": "ajax",
+      "predicted": "javascript",
+      "count": 1,
+      "rate": 0.1
+    },
+    {
+      "group": [
+        "javascript",
+        "jquery",
+        "ajax"
+      ],
+      "model": "minilm_linear",
+      "true": "ajax",
+      "predicted": "jquery",
+      "count": 1,
+      "rate": 0.1
+    },
+    {
+      "group": [
+        "iphone",
+        "objective-c"
+      ],
+      "model": "minilm_linear",
+      "true": "iphone",
+      "predicted": "objective-c",
+      "count": 0,
+      "rate": 0.0
+    },
+    {
+      "group": [
+        "iphone",
+        "objective-c"
+      ],
+      "model": "minilm_linear",
+      "true": "objective-c",
+      "predicted": "iphone",
+      "count": 2,
+      "rate": 0.1111111111111111
+    },
+    {
+      "group": [
+        "mysql",
+        "php",
+        "sql"
+      ],
+      "model": "minilm_linear",
+      "true": "mysql",
+      "predicted": "php",
+      "count": 0,
+      "rate": 0.0
+    },
+    {
+      "group": [
+        "mysql",
+        "php",
+        "sql"
+      ],
+      "model": "minilm_linear",
+      "true": "mysql",
+      "predicted": "sql",
+      "count": 3,
+      "rate": 0.125
+    },
+    {
+      "group": [
+        "mysql",
+        "php",
+        "sql"
+      ],
+      "model": "minilm_linear",
+      "true": "php",
+      "predicted": "mysql",
+      "count": 2,
+      "rate": 0.028169014084507043
+    },
+    {
+      "group": [
+        "mysql",
+        "php",
+        "sql"
+      ],
+      "model": "minilm_linear",
+      "true": "php",
+      "predicted": "sql",
+      "count": 6,
+      "rate": 0.08450704225352113
+    },
+    {
+      "group": [
+        "mysql",
+        "php",
+        "sql"
+      ],
+      "model": "minilm_linear",
+      "true": "sql",
+      "predicted": "mysql",
+      "count": 0,
+      "rate": 0.0
+    },
+    {
+      "group": [
+        "mysql",
+        "php",
+        "sql"
+      ],
+      "model": "minilm_linear",
+      "true": "sql",
+      "predicted": "php",
+      "count": 0,
+      "rate": 0.0
+    },
+    {
+      "group": [
+        "c#",
+        ".net",
+        "asp.net"
+      ],
+      "model": "distilbert",
+      "true": "c#",
+      "predicted": ".net",
+      "count": 1,
+      "rate": 0.013157894736842105
+    },
+    {
+      "group": [
+        "c#",
+        ".net",
+        "asp.net"
+      ],
+      "model": "distilbert",
+      "true": "c#",
+      "predicted": "asp.net",
+      "count": 6,
+      "rate": 0.07894736842105263
+    },
+    {
+      "group": [
+        "c#",
+        ".net",
+        "asp.net"
+      ],
+      "model": "distilbert",
+      "true": ".net",
+      "predicted": "c#",
+      "count": 1,
+      "rate": 0.02857142857142857
+    },
+    {
+      "group": [
+        "c#",
+        ".net",
+        "asp.net"
+      ],
+      "model": "distilbert",
+      "true": ".net",
+      "predicted": "asp.net",
+      "count": 2,
+      "rate": 0.05714285714285714
+    },
+    {
+      "group": [
+        "c#",
+        ".net",
+        "asp.net"
+      ],
+      "model": "distilbert",
+      "true": "asp.net",
+      "predicted": "c#",
+      "count": 3,
+      "rate": 0.08571428571428572
+    },
+    {
+      "group": [
+        "c#",
+        ".net",
+        "asp.net"
+      ],
+      "model": "distilbert",
+      "true": "asp.net",
+      "predicted": ".net",
+      "count": 1,
+      "rate": 0.02857142857142857
+    },
+    {
+      "group": [
+        "javascript",
+        "jquery",
+        "ajax"
+      ],
+      "model": "distilbert",
+      "true": "javascript",
+      "predicted": "jquery",
+      "count": 0,
+      "rate": 0.0
+    },
+    {
+      "group": [
+        "javascript",
+        "jquery",
+        "ajax"
+      ],
+      "model": "distilbert",
+      "true": "javascript",
+      "predicted": "ajax",
+      "count": 0,
+      "rate": 0.0
+    },
+    {
+      "group": [
+        "javascript",
+        "jquery",
+        "ajax"
+      ],
+      "model": "distilbert",
+      "true": "jquery",
+      "predicted": "javascript",
+      "count": 0,
+      "rate": 0.0
+    },
+    {
+      "group": [
+        "javascript",
+        "jquery",
+        "ajax"
+      ],
+      "model": "distilbert",
+      "true": "jquery",
+      "predicted": "ajax",
+      "count": 0,
+      "rate": 0.0
+    },
+    {
+      "group": [
+        "javascript",
+        "jquery",
+        "ajax"
+      ],
+      "model": "distilbert",
+      "true": "ajax",
+      "predicted": "javascript",
+      "count": 0,
+      "rate": 0.0
+    },
+    {
+      "group": [
+        "javascript",
+        "jquery",
+        "ajax"
+      ],
+      "model": "distilbert",
+      "true": "ajax",
+      "predicted": "jquery",
+      "count": 0,
+      "rate": 0.0
+    },
+    {
+      "group": [
+        "iphone",
+        "objective-c"
+      ],
+      "model": "distilbert",
+      "true": "iphone",
+      "predicted": "objective-c",
+      "count": 0,
+      "rate": 0.0
+    },
+    {
+      "group": [
+        "iphone",
+        "objective-c"
+      ],
+      "model": "distilbert",
+      "true": "objective-c",
+      "predicted": "iphone",
+      "count": 1,
+      "rate": 0.05555555555555555
+    },
+    {
+      "group": [
+        "mysql",
+        "php",
+        "sql"
+      ],
+      "model": "distilbert",
+      "true": "mysql",
+      "predicted": "php",
+      "count": 0,
+      "rate": 0.0
+    },
+    {
+      "group": [
+        "mysql",
+        "php",
+        "sql"
+      ],
+      "model": "distilbert",
+      "true": "mysql",
+      "predicted": "sql",
+      "count": 1,
+      "rate": 0.041666666666666664
+    },
+    {
+      "group": [
+        "mysql",
+        "php",
+        "sql"
+      ],
+      "model": "distilbert",
+      "true": "php",
+      "predicted": "mysql",
+      "count": 0,
+      "rate": 0.0
+    },
+    {
+      "group": [
+        "mysql",
+        "php",
+        "sql"
+      ],
+      "model": "distilbert",
+      "true": "php",
+      "predicted": "sql",
+      "count": 1,
+      "rate": 0.014084507042253521
+    },
+    {
+      "group": [
+        "mysql",
+        "php",
+        "sql"
+      ],
+      "model": "distilbert",
+      "true": "sql",
+      "predicted": "mysql",
+      "count": 0,
+      "rate": 0.0
+    },
+    {
+      "group": [
+        "mysql",
+        "php",
+        "sql"
+      ],
+      "model": "distilbert",
+      "true": "sql",
+      "predicted": "php",
+      "count": 1,
+      "rate": 0.047619047619047616
+    }
+  ],
+  "empty_prediction_rate": {
+    "naive": 0.4805194805194805,
+    "tfidf_linear": 0.23933209647495363,
+    "minilm_linear": 0.15769944341372913,
+    "distilbert": 0.1150278293135436
+  },
+  "divergence": {
+    "models": [
+      "minilm_linear",
+      "distilbert"
+    ],
+    "both_right": 109,
+    "only_first": 55,
+    "only_second": 106,
+    "both_wrong": 269,
+    "differ": 358
+  },
+  "frequency_f1_spearman": {
+    "naive": 0.05590200445434297,
+    "tfidf_linear": 0.02872091888986268,
+    "minilm_linear": 0.2101747862948091,
+    "distilbert": 0.0507569061885133
+  },
+  "insights": [
+    {
+      "id": "empty-predictions",
+      "text": "Prédictions vides : naive ne propose aucun tag pour 48.1 % des questions du Test, distilbert pour 11.5 %. Toutes les questions du Test portent au moins un tag du Top-30 : chaque prédiction vide est donc un oubli. Sur ces questions, prendre le 1er tag du classement donnerait un tag juste dans 21.0 % des cas pour distilbert (15.1 % pour naive).",
+      "values": {
+        "empty_prediction_rate": {
+          "naive": 0.4805194805194805,
+          "tfidf_linear": 0.23933209647495363,
+          "minilm_linear": 0.15769944341372913,
+          "distilbert": 0.1150278293135436
+        },
+        "correct_abstention_share": {
+          "naive": 0.0,
+          "tfidf_linear": 0.0,
+          "minilm_linear": 0.0,
+          "distilbert": 0.0
+        },
+        "top1_right_on_empty": {
+          "naive": 0.15057915057915058,
+          "tfidf_linear": 0.17829457364341086,
+          "minilm_linear": 0.2,
+          "distilbert": 0.20967741935483872
+        },
+        "no_label_share": 0.0
+      }
+    },
+    {
+      "id": "minilm-distilbert-divergence",
+      "text": "minilm_linear et distilbert prédisent des ensembles de tags différents pour 358 questions sur 539. Ensemble exact : les deux justes sur 109, seulement minilm_linear sur 55, seulement distilbert sur 106, aucun des deux sur 269 (exactitude de l'ensemble : 30.4 % pour minilm_linear, 39.9 % pour distilbert).",
+      "values": {
+        "models": [
+          "minilm_linear",
+          "distilbert"
+        ],
+        "both_right": 109,
+        "only_first": 55,
+        "only_second": 106,
+        "both_wrong": 269,
+        "differ": 358,
+        "exact_set_accuracy": {
+          "minilm_linear": 0.3042671614100185,
+          "distilbert": 0.39888682745825604
+        }
+      }
+    },
+    {
+      "id": "correlated-confusions",
+      "text": "Confusion corrélée la plus fréquente : minilm_linear prend « php » pour « sql » sur 6 questions (8.5 % du support de « php »). Sur l'ensemble des groupes corrélés, ces confusions concernent 30 cas pour minilm_linear et 12 pour naive.",
+      "values": {
+        "model": "minilm_linear",
+        "true": "php",
+        "predicted": "sql",
+        "count": 6,
+        "rate": 0.08450704225352113,
+        "total_by_model": {
+          "distilbert": 18,
+          "minilm_linear": 30,
+          "naive": 12,
+          "tfidf_linear": 19
+        }
+      }
+    },
+    {
+      "id": "frequency-f1",
+      "text": "Dans le Top-30, la corrélation de Spearman entre la fréquence d'un tag dans le Train et son F1 Test vaut au plus 0.21 en valeur absolue (minilm_linear) ; elle est comprise entre 0.03 et 0.06 pour les autres modèles.",
+      "values": {
+        "spearman": {
+          "naive": 0.05590200445434297,
+          "tfidf_linear": 0.02872091888986268,
+          "minilm_linear": 0.2101747862948091,
+          "distilbert": 0.0507569061885133
+        }
+      }
+    },
+    {
+      "id": "tfidf-char-ngrams",
+      "text": "Les n-grammes de caractères représentent en moyenne 51.7 % des 20 features de plus fort poids de tfidf_linear par tag (exemples : c# → 'c:c#', .net → 'c: .n', asp.net → 'c:asp').",
+      "values": {
+        "mean_char_share": 0.5166666666666666,
+        "examples": {
+          "c#": "c:c#",
+          ".net": "c: .n",
+          "asp.net": "c:asp"
+        }
+      }
+    }
+  ],
+  "figures": [
+    "reports/figures/error_confusions.png",
+    "reports/figures/error_per_tag_f1_vs_frequency.png",
+    "reports/figures/error_divergence_minilm_distilbert.png",
+    "reports/figures/error_empty_predictions.png"
+  ]
+}
