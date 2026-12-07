@@ -82,3 +82,18 @@ Ces fichiers sont ignorés par git.
 - Supprimer ou affaiblir un test (ou baisser un seuil de non-régression) pour qu'il passe.
 - Committer `data/processed/`, `models/`, `mlruns/`, `.env` ou des caches.
 - Toucher à `data/raw/stackoverflow_posts.csv`.
+
+## Agent skills
+
+### Issue tracker
+
+Les tickets vivent dans les GitHub Issues de `EnzoAUGIE/stacktagger` (CLI `gh`). Voir `docs/agents/issue-tracker.md`.
+Les issues T00–T20 ont été créées depuis docs/TICKETS.md ; les GitHub Issues font foi pour le statut, docs/TICKETS.md reste la spec de référence.
+
+### Triage labels
+
+Vocabulaire par défaut : `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. Voir `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context : un `CONTEXT.md` et `docs/adr/` à la racine. Voir `docs/agents/domain.md`.
