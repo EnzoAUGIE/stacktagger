@@ -1,0 +1,119 @@
+[
+  {
+    "seed": 42,
+    "epoch": 1,
+    "train_loss": 0.5,
+    "val_micro_f1": 0.63,
+    "train_pass_s": 10.0,
+    "epoch_time_s": 11.0,
+    "steps": 4
+  },
+  {
+    "seed": 42,
+    "epoch": 2,
+    "train_loss": 0.25,
+    "val_micro_f1": 0.58,
+    "train_pass_s": 10.0,
+    "epoch_time_s": 11.0,
+    "steps": 4
+  },
+  {
+    "seed": 42,
+    "epoch": 3,
+    "train_loss": 0.1667,
+    "val_micro_f1": 0.58,
+    "train_pass_s": 10.0,
+    "epoch_time_s": 11.0,
+    "steps": 4
+  },
+  {
+    "seed": 42,
+    "epoch": 4,
+    "train_loss": 0.125,
+    "val_micro_f1": 0.58,
+    "train_pass_s": 10.0,
+    "epoch_time_s": 11.0,
+    "steps": 4
+  },
+  {
+    "seed": 43,
+    "epoch": 1,
+    "train_loss": 0.5,
+    "val_micro_f1": 0.6,
+    "train_pass_s": 10.0,
+    "epoch_time_s": 11.0,
+    "steps": 4
+  },
+  {
+    "seed": 43,
+    "epoch": 2,
+    "train_loss": 0.25,
+    "val_micro_f1": 0.65,
+    "train_pass_s": 10.0,
+    "epoch_time_s": 11.0,
+    "steps": 4
+  },
+  {
+    "seed": 43,
+    "epoch": 3,
+    "train_loss": 0.1667,
+    "val_micro_f1": 0.6,
+    "train_pass_s": 10.0,
+    "epoch_time_s": 11.0,
+    "steps": 4
+  },
+  {
+    "seed": 43,
+    "epoch": 4,
+    "train_loss": 0.125,
+    "val_micro_f1": 0.6,
+    "train_pass_s": 10.0,
+    "epoch_time_s": 11.0,
+    "steps": 4
+  },
+  {
+    "seed": 43,
+    "epoch": 5,
+    "train_loss": 0.1,
+    "val_micro_f1": 0.6,
+    "train_pass_s": 10.0,
+    "epoch_time_s": 11.0,
+    "steps": 4
+  },
+  {
+    "seed": 44,
+    "epoch": 1,
+    "train_loss": 0.5,
+    "val_micro_f1": 0.64,
+    "train_pass_s": 10.0,
+    "epoch_time_s": 11.0,
+    "steps": 4
+  },
+  {
+    "seed": 44,
+    "epoch": 2,
+    "train_loss": 0.25,
+    "val_micro_f1": 0.59,
+    "train_pass_s": 10.0,
+    "epoch_time_s": 11.0,
+    "steps": 4
+  },
+  {
+    "seed": 44,
+    "epoch": 3,
+    "train_loss": 0.1667,
+    "val_micro_f1": 0.59,
+    "train_pass_s": 10.0,
+    "epoch_time_s": 11.0,
+    "steps": 4
+  },
+  {
+    "seed": 44,
+    "epoch": 4,
+    "train_loss": 0.125,
+    "val_micro_f1": 0.59,
+    "train_pass_s": 10.0,
+    "epoch_time_s": 11.0,
+    "steps": 4
+  }
+]

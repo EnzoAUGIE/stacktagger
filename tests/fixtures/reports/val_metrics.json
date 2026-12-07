@@ -1,0 +1,104 @@
+{
+  "schema_version": 1,
+  "split": "val",
+  "generated_at": "2026-01-01T00:00:00Z",
+  "source": "models/<name>/train_meta.json (+ seeds.json)",
+  "models": {
+    "naive": {
+      "trained_at": "2026-01-01T00:00:00+00:00",
+      "n_val": 90,
+      "classification": {
+        "micro_f1": 0.48,
+        "macro_f1": 0.48,
+        "samples_f1": 0.48,
+        "hamming_loss": 0.03
+      },
+      "ranking": {
+        "precision_at_1": 0.48,
+        "precision_at_3": 0.3,
+        "recall_at_3": 0.7,
+        "lrap": 0.7
+      },
+      "train_time_s": 0.01,
+      "train_device": "cpu",
+      "seeds": null
+    },
+    "tfidf_linear": {
+      "trained_at": "2026-01-01T00:00:00+00:00",
+      "n_val": 90,
+      "classification": {
+        "micro_f1": 0.635,
+        "macro_f1": 0.635,
+        "samples_f1": 0.635,
+        "hamming_loss": 0.03
+      },
+      "ranking": {
+        "precision_at_1": 0.635,
+        "precision_at_3": 0.3,
+        "recall_at_3": 0.7,
+        "lrap": 0.7
+      },
+      "train_time_s": 10.0,
+      "train_device": "cpu",
+      "seeds": null
+    },
+    "minilm_linear": {
+      "trained_at": "2026-01-01T00:00:00+00:00",
+      "n_val": 90,
+      "classification": {
+        "micro_f1": 0.66,
+        "macro_f1": 0.66,
+        "samples_f1": 0.66,
+        "hamming_loss": 0.03
+      },
+      "ranking": {
+        "precision_at_1": 0.66,
+        "precision_at_3": 0.3,
+        "recall_at_3": 0.7,
+        "lrap": 0.7
+      },
+      "train_time_s": 0.5,
+      "train_device": "mps:0",
+      "seeds": null
+    },
+    "distilbert": {
+      "trained_at": "2026-01-01T00:00:00+00:00",
+      "n_val": 90,
+      "classification": {
+        "micro_f1": 0.65,
+        "macro_f1": 0.65,
+        "samples_f1": 0.65,
+        "hamming_loss": 0.03
+      },
+      "ranking": {
+        "precision_at_1": 0.65,
+        "precision_at_3": 0.3,
+        "recall_at_3": 0.7,
+        "lrap": 0.7
+      },
+      "train_time_s": 800.0,
+      "train_device": "mps",
+      "seeds": {
+        "mean": 0.64,
+        "std": 0.01,
+        "per_seed": [
+          {
+            "seed": 42,
+            "best_epoch": 1,
+            "val_micro_f1": 0.63
+          },
+          {
+            "seed": 43,
+            "best_epoch": 2,
+            "val_micro_f1": 0.65
+          },
+          {
+            "seed": 44,
+            "best_epoch": 1,
+            "val_micro_f1": 0.64
+          }
+        ]
+      }
+    }
+  }
+}

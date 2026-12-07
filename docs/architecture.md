@@ -1,4 +1,4 @@
-# Architecture — StackTagger (fondations T00 à T03)
+# Architecture — StackTagger
 
 > Ce document fixe les **interfaces** que partagent tous les lots. Le PRD dit *quoi* faire, les ADR (`docs/adr/`) disent *pourquoi*, et le vocabulaire est celui de `CONTEXT.md`. Toute modification d'une interface décrite ici doit être signalée dans le plan du lot concerné.
 
@@ -20,7 +20,13 @@ data/processed/{dataset.parquet, labels.json, splits.json}     (data.make_datase
 train.main  ──registry.create_model──▶ TagModel.fit(train, val) ─▶ models/<name>/ (+ train_meta.json) ─▶ MLflow
         ▼
 evaluate.main ──registry.load_model──▶ predict_proba(test) ─▶ metrics.* ─▶ reports/metrics/<name>.json ─▶ MLflow
+        ▼
+export_val.main ─▶ reports/val_metrics.json      (copie des métriques Val de train_meta.json)
+        ▼
+report.main ─▶ reports/comparison.md + reports/figures/comparison_*.png   (lit seulement les JSON, §14)
 ```
+
+`make evaluate` enchaîne `evaluate`, `export_val` et `report`.
 
 ## 2. Configuration (`configs/config.yaml`, `stacktagger.config`)
 
@@ -50,6 +56,8 @@ paths:
   similarity_report: reports/similarity.json     # tag-overlap@k + latence (T09)
   val_metrics: reports/val_metrics.json          # copie des métriques val de train_meta.json (T11)
   serving: configs/serving.yaml                  # modèles servis par l'API (T10)
+  error_analysis: reports/error_analysis.json    # enseignements chiffrés du notebook 02 (T16)
+  distilbert_experiments: reports/distilbert_experiments.json  # configs DistilBERT de l'issue #8 (T15)
 
 labels:
   top_k: 30
@@ -121,8 +129,8 @@ models:
     learning_rate: 5.0e-5
     batch_size: 32
     eval_batch_size: 64
-    max_epochs: 10
-    early_stopping_patience: 2      # on val micro-F1
+    max_epochs: 25
+    early_stopping_patience: 3      # on val micro-F1
     warmup_ratio: 0.1
     weight_decay: 0.01
     use_pos_weight: false
@@ -199,6 +207,8 @@ La grille de seuils est calculée **une seule fois**, par `metrics.threshold_gri
 Il vit dans un module léger dédié (sans torch ni transformers) pour que les modèles l'importent sans dépendre du registre. Le contexte ne sert qu'à l'entraînement : le modèle le lit **dans `fit`**, jamais dans `__init__`, et sauvegarde ce qu'il en a tiré (seuils retenus) dans ses artefacts. Exemple d'implémentation :
 
 ```python
+import numpy as np
+
 from stacktagger import metrics
 from stacktagger.models.context import ModelContext
 
@@ -466,3 +476,35 @@ Dossier absent ou vide : l'onglet affiche « Aucun rapport trouvé dans … : la
 **Flux des métriques Val.** `models/<name>/train_meta.json` (+ `seeds.json`) → `make val-summary` (`stacktagger.export_val`, lancé aussi par `make evaluate`) → `reports/val_metrics.json` (versionné, §9 bis) → onglet 3. Après un réentraînement, relancer `make val-summary` et committer le fichier.
 
 **Conteneurs (T12).** API, démo et MLflow sous Docker : voir [`docs/deployment.md`](deployment.md).
+
+## 14. Rapport comparatif (T15) et analyse d'erreurs (T16)
+
+`make report` (`python -m stacktagger.report`, lancé aussi en fin de `make evaluate`) écrit `reports/comparison.md` (`paths.comparison_report`) et ses figures sous `paths.figures_dir`. Le module ne lit **que des fichiers** : il n'importe ni torch ni `stacktagger.models.distilbert`, et son code ne contient aucun littéral flottant (un test AST le vérifie) : chaque chiffre du rapport est lu ou calculé à partir des sources.
+
+```python
+def load_sources(cfg: Config) -> ReportSources            # lit et contrôle toutes les sources
+def render_markdown(sources, figures, report_path) -> str  # comparison.md complet
+def make_figures(sources, figures_dir) -> dict[str, Path]  # PNG écrits, {clé: chemin}
+def write_report(cfg: Config) -> Path | None               # None si aucun rapport Test (rien n'est écrit)
+def main(argv=None) -> int                                 # make report
+```
+
+**Sources.** Les rapports Test `reports/metrics/<name>.json` (§9) sont obligatoires : sans eux, `main` log un WARNING, n'écrit rien et renvoie 0. Les autres sources sont optionnelles. Si l'une manque, sa section est omise et remplacée par une phrase qui dit quoi lancer :
+
+| Source | Chemin (config) | Versionnée | Section |
+|---|---|---|---|
+| métriques Val | `paths.val_metrics` (§9 bis) | oui | Val vs Test |
+| similarité | `paths.similarity_report` (§11) | oui | Recherche de questions similaires |
+| analyse d'erreurs | `paths.error_analysis` | oui | Analyse d'erreurs |
+| expériences DistilBERT | `paths.distilbert_experiments` | oui | DistilBERT : entraînement |
+| historique d'entraînement | `models/distilbert/history.json` | non | courbes DistilBERT |
+| split | `data/processed/` | non | données du split, plafond de P@3 |
+| modèle recommandé et repli | `paths.serving` (`default_model`, puis le modèle suivant de `models` qui a un rapport Test) | oui | Recommandation |
+
+Un JSON illisible est ignoré avec un avertissement. Un `n_samples`, une liste de `labels` ou un `split` qui diffère entre rapports Test produit un avertissement affiché dans le rapport.
+
+**Balises.** Les blocs repris ailleurs (README, test de synchronisation) sont encadrés par `<!-- BEGIN:x -->` … `<!-- END:x -->`, avec `x` dans `report.MARKERS` : `test-results`, `val-test`, `recommendation`, `error-analysis`. Le bloc `test-results` ne dépend que de fichiers versionnés : `tests/unit/test_report_freshness.py` le régénère depuis les vrais `reports/` et vérifie qu'il est identique, octet pour octet, au bloc committé (ce test tourne aussi en CI). Le critère de la recommandation est consigné dans l'ADR 0005.
+
+**`reports/error_analysis.json`** (version 1), écrit par `notebooks/02_error_analysis.ipynb` (`make error-analysis`, extra `dl`, lecture seule des modèles et du Test) : `schema_version`, `generated_at`, `split` (`"test"`), `n_questions`, `models`, `metrics_match` (micro-F1 recalculé depuis les modèles sauvegardés identique au rapport Test, par modèle), `correlated_confusions`, `empty_prediction_rate`, `divergence`, `frequency_f1_spearman`, `insights` (liste de `{id, text, values}` : `text` est rendu tel quel dans la section Analyse d'erreurs) et `figures` (chemins des PNG `error_*.png`).
+
+**`reports/distilbert_experiments.json`** (version 1), écrit par `make experiments-summary` (`python -m stacktagger.export_experiments`, via `gh`) depuis le commentaire de l'issue #8 : `source` (issue, URL et date du commentaire), `criterion` et `criterion_text` (critère fixé à l'avance : la moyenne des seeds), `n_seeds`, `decimals`, `configs` (liste de `{config, mean, std, best_seed_val_micro_f1, duration_s, retained}`). Le rapport vérifie que la moyenne de la configuration retenue est égale, à `decimals` décimales, à `seeds.mean` de `val_metrics.json` (sinon, avertissement).

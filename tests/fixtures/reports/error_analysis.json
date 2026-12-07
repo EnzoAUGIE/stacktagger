@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-01-01T00:00:00Z",
+  "split": "test",
+  "n_questions": 100,
+  "models": ["naive", "tfidf_linear", "minilm_linear", "distilbert"],
+  "metrics_match": {"naive": true, "tfidf_linear": true, "minilm_linear": true, "distilbert": true},
+  "correlated_confusions": [],
+  "empty_prediction_rate": {"naive": 0.3, "tfidf_linear": 0.1, "minilm_linear": 0.1, "distilbert": 0.2},
+  "divergence": {"models": ["minilm_linear", "distilbert"], "both_right": 40, "only_first": 10, "only_second": 5, "both_wrong": 45, "differ": 30},
+  "frequency_f1_spearman": {"naive": 0.1, "tfidf_linear": 0.2, "minilm_linear": 0.3, "distilbert": 0.4},
+  "insights": [
+    {"id": "first", "text": "Premier enseignement factice.", "values": {"x": 1}},
+    {"id": "second", "text": "Deuxième enseignement factice.", "values": {"x": 2}},
+    {"id": "third", "text": "Troisième enseignement factice.", "values": {"x": 3}}
+  ],
+  "figures": []
+}

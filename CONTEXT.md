@@ -107,7 +107,7 @@ _Éviter_ : recommandation, top-k (sauf comme nom de paramètre)
 ### Évaluation
 
 **Métrique principale** :
-Le micro-F1 sur le **Test**, calculé à partir des **Prédictions**. C'est la métrique qui départage les modèles.
+Le micro-F1 sur le **Test**, calculé à partir des **Prédictions**. Il départage les modèles hors égalité statistique ; quand leurs IC95 se recouvrent, on applique le critère de l'[ADR 0005](docs/adr/0005-critere-de-recommandation-de-mise-en-prod.md) : P@1, puis R@3, puis la latence.
 _Éviter_ : score (ambigu avec **Score**), accuracy
 
 **Métriques de classement** :

@@ -36,6 +36,8 @@ class Paths(_Section):
     similarity_report: Path
     val_metrics: Path
     serving: Path
+    error_analysis: Path
+    distilbert_experiments: Path
 
 
 class LabelsConfig(_Section):

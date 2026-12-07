@@ -1,0 +1,61 @@
+{
+  "schema_version": 1,
+  "model": "naive",
+  "split": "test",
+  "generated_at": "2026-01-01T00:00:00Z",
+  "git_commit": "abc1234",
+  "n_samples": 100,
+  "labels": [
+    "python",
+    "c#",
+    "java"
+  ],
+  "classification": {
+    "micro_f1": 0.5,
+    "macro_f1": 0.45,
+    "samples_f1": 0.4,
+    "hamming_loss": 0.03,
+    "per_tag_f1": {
+      "python": 0.6,
+      "c#": 0.5,
+      "java": 0.4
+    }
+  },
+  "ranking": {
+    "precision_at_1": 0.55,
+    "precision_at_3": 0.25,
+    "recall_at_3": 0.58,
+    "lrap": 0.55
+  },
+  "robustness": {
+    "micro_f1_ci95": [
+      0.44,
+      0.54
+    ],
+    "n_resamples": 1000,
+    "confidence": 0.95
+  },
+  "ops": {
+    "latency_ms": {
+      "single": {
+        "p50": 0.02,
+        "p95": 0.03
+      },
+      "batch_32": {
+        "p50": 0.5,
+        "p95": 0.6
+      }
+    },
+    "latency_device": "cpu",
+    "model_size_mb": 0.004,
+    "train_time_s": 0.01,
+    "train_device": "cpu"
+  },
+  "thresholds": {
+    "python": 0.5,
+    "c#": 0.5,
+    "java": 0.5
+  },
+  "mlflow_run_id": null,
+  "extra": {}
+}

@@ -1,0 +1,9 @@
+{
+  "seed": 42,
+  "best": {
+    "classifier": "linear_svc_calibrated",
+    "C": 1.0,
+    "val_micro_f1": 0.61
+  },
+  "results": []
+}
