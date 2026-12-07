@@ -260,6 +260,12 @@ class DistilBertModel:
             if not keep_going:
                 break
 
+        if not best_state:
+            observed = [e["val_micro_f1"] for e in self.history if e["seed"] == seed]
+            raise RuntimeError(
+                f"seed {seed}: no epoch out of {len(observed)} epoch(s) produced a finite "
+                f"Val micro-F1 (observed {observed}); no weights to keep"
+            )
         network.load_state_dict(best_state)
         return _SeedRun(
             seed=seed,
