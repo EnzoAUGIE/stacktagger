@@ -2,8 +2,8 @@
   "schema_version": 1,
   "model": "minilm_linear",
   "split": "test",
-  "generated_at": "2026-12-07T11:49:14Z",
-  "git_commit": "b29cdcb",
+  "generated_at": "2026-12-07T13:37:03Z",
+  "git_commit": "0145e9b",
   "n_samples": 539,
   "labels": [
     "c#",
@@ -92,17 +92,17 @@
   "ops": {
     "latency_ms": {
       "single": {
-        "p50": 5.361083000025246,
-        "p95": 5.691012148963637
+        "p50": 5.55445850113756,
+        "p95": 6.128370505393832
       },
       "batch_32": {
-        "p50": 32.82835399659234,
-        "p95": 34.181481847554096
+        "p50": 34.12912500061793,
+        "p95": 44.270475001030704
       }
     },
     "latency_device": "cpu",
-    "model_size_mb": 0.061284,
-    "train_time_s": 9.409052750001138,
+    "model_size_mb": 91.88293,
+    "train_time_s": 0.46941154100204585,
     "train_device": "mps:0"
   },
   "thresholds": {
@@ -137,6 +137,6 @@
     "actionscript-3": 0.73,
     "apache-flex": 0.65
   },
-  "mlflow_run_id": "1015350f3b384907894cab76c3ad8e47",
+  "mlflow_run_id": "c44448d999a6460ab8d75356f8f188b5",
   "extra": {}
 }

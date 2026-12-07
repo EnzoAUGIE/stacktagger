@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-12-07T13:36:42Z",
+  "encoder": "sentence-transformers/all-MiniLM-L6-v2",
+  "n_indexed": 4609,
+  "k": 5,
+  "split": "test",
+  "n_queries": 539,
+  "tag_overlap_at_k": 0.5959183673469387,
+  "query_latency_ms": {
+    "p50": 4.6307294942380395,
+    "p95": 5.723232997479499
+  }
+}

@@ -2,8 +2,8 @@
   "schema_version": 1,
   "model": "distilbert",
   "split": "test",
-  "generated_at": "2026-12-07T11:49:21Z",
-  "git_commit": "b29cdcb",
+  "generated_at": "2026-12-07T13:37:09Z",
+  "git_commit": "0145e9b",
   "n_samples": 539,
   "labels": [
     "c#",
@@ -92,12 +92,12 @@
   "ops": {
     "latency_ms": {
       "single": {
-        "p50": 10.48333300059312,
-        "p95": 11.279545851721196
+        "p50": 10.965292000037152,
+        "p95": 12.524628852042952
       },
       "batch_32": {
-        "p50": 107.00487549911486,
-        "p95": 108.40660800131445
+        "p50": 108.06774999946356,
+        "p95": 119.96726904981188
       }
     },
     "latency_device": "cpu",
@@ -137,6 +137,6 @@
     "actionscript-3": 0.05,
     "apache-flex": 0.06
   },
-  "mlflow_run_id": "2bcc6f645242443b9d452772dfd390b9",
+  "mlflow_run_id": "b269d1c1dd23447785262effab839814",
   "extra": {}
 }
