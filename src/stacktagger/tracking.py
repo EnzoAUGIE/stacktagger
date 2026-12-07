@@ -1,13 +1,14 @@
-"""MLflow helpers: local file backend, one experiment, disabled with ``mlflow.enabled: false``."""
+"""MLflow helpers: local SQLite backend, one experiment, disabled with ``mlflow.enabled: false``."""
 
 from __future__ import annotations
 
 import math
+import sys
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from typing import Any
 
-from stacktagger.config import Config
+from stacktagger.config import Config, load_config
 
 
 def _flatten(values: Mapping[str, Any], prefix: str = "") -> dict[str, Any]:
@@ -62,3 +63,13 @@ def log_metrics(run: Any, metrics: Mapping[str, Any]) -> None:
         if isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
     }
     mlflow.log_metrics(numeric)
+
+
+def main() -> int:
+    """Print the tracking URI of the configured project (used by ``make mlflow``)."""
+    sys.stdout.write(tracking_uri(load_config()) + "\n")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

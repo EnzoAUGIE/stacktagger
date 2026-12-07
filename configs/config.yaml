@@ -41,7 +41,7 @@ regression:
 
 mlflow:
   enabled: true
-  experiment: stacktagger           # backend : dossier paths.mlruns (URI file: construite par tracking.py)
+  experiment: stacktagger           # backend : SQLite dans paths.mlruns (URI construite par tracking.py)
 
 search:
   encoder: sentence-transformers/all-MiniLM-L6-v2

@@ -76,7 +76,7 @@ regression:
 
 mlflow:
   enabled: true
-  experiment: stacktagger           # backend : dossier paths.mlruns (URI file: construite par tracking.py)
+  experiment: stacktagger           # backend : SQLite dans paths.mlruns (URI construite par tracking.py)
 
 search:
   encoder: sentence-transformers/all-MiniLM-L6-v2
@@ -206,7 +206,7 @@ Les lots B et C ne font que **créer** `models/<leur_modèle>.py` à l'emplaceme
 ## 6. Utilitaires partagés créés dès T03 (pour éviter les conflits entre lots)
 
 - `stacktagger.device.get_device(preference: str = "auto") -> str` : en mode `auto`, renvoie `"cuda"`, puis `"mps"`, puis `"cpu"` selon ce qui est disponible, avec un import paresseux de torch. Renvoie `"cpu"` si torch est absent. Une valeur explicite (`"cpu"`, `"mps"`, `"cuda"`) est renvoyée telle quelle.
-- `stacktagger.tracking.mlflow_run(cfg, run_name, tags=None)` : context manager qui configure l'URI (`file:` + chemin absolu de `paths.mlruns`) et l'expérience, puis renvoie le run actif. Si `cfg.mlflow.enabled` est faux, c'est un no-op qui renvoie `None`. `log_params(run, dict)` et `log_metrics(run, dict)` aplatissent les dictionnaires imbriqués (`val.micro_f1`), ignorent les valeurs non numériques et tolèrent `run is None`.
+- `stacktagger.tracking.mlflow_run(cfg, run_name, tags=None)` : context manager qui configure l'URI (`sqlite:///` + chemin absolu de `paths.mlruns/mlflow.db`, le magasin `file:` étant déprécié) et l'expérience, puis renvoie le run actif. Si `cfg.mlflow.enabled` est faux, c'est un no-op qui renvoie `None`. `log_params(run, dict)` et `log_metrics(run, dict)` aplatissent les dictionnaires imbriqués (`val.micro_f1`), ignorent les valeurs non numériques et tolèrent `run is None`.
 
 ## 7. Dossier d'un modèle entraîné (`models/<name>/`, gitignoré)
 

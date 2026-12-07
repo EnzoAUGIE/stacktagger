@@ -39,3 +39,19 @@ def test_enabled_tracking_logs_flattened_numeric_metrics(enabled_project):
     assert data.params == {"seed": "42", "models.lr": "0.1"}
     assert data.tags["model"] == "x"
     assert client.get_run(run_id).info.run_name == "train-x"
+
+
+def test_main_prints_the_tracking_uri_derived_from_the_config(tmp_project, monkeypatch, capsys):
+    from stacktagger.tracking import main
+
+    monkeypatch.setenv("STACKTAGGER_CONFIG", str(tmp_project.root / "configs" / "config.yaml"))
+    assert main() == 0
+    assert capsys.readouterr().out.strip() == tracking_uri(tmp_project)
+
+
+def test_makefile_does_not_hardcode_the_mlflow_store_path():
+    from pathlib import Path
+
+    makefile = (Path(__file__).resolve().parents[2] / "Makefile").read_text(encoding="utf-8")
+    assert "mlflow.db" not in makefile
+    assert "stacktagger.tracking" in makefile
