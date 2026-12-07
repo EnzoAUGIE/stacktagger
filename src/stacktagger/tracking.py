@@ -23,7 +23,7 @@ _REPLACEMENTS = {"#": "_sharp", "+": "_plus"}
 def sanitize_key(key: str) -> str:
     """Make ``key`` a valid MLflow name: ``#`` -> ``_sharp``, ``+`` -> ``_plus``, others -> ``_``.
 
-    Characters in ``[A-Za-z0-9_\-./ ]`` are kept, so ``.net`` and ``asp.net-mvc`` are unchanged
+    Characters in ``[A-Za-z0-9_./ -]`` are kept, so ``.net`` and ``asp.net-mvc`` are unchanged
     and the function is idempotent.
     """
     return _INVALID_CHAR.sub(lambda m: _REPLACEMENTS.get(m.group(), "_"), key)

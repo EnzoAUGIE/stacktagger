@@ -80,3 +80,18 @@ def test_a_second_run_reuses_the_experiment(enabled_project: Config) -> None:
         first_id = first.info.experiment_id
     with mlflow_run(enabled_project, "b") as second:
         assert second.info.experiment_id == first_id
+
+
+def test_source_files_have_no_invalid_escape_sequences() -> None:
+    """Regression (#24): an invalid escape such as ``\\-`` in a docstring warns on 3.11
+    and becomes a SyntaxError under ``-W error`` on 3.12+."""
+    import warnings
+    from pathlib import Path
+
+    import stacktagger
+
+    src = Path(stacktagger.__file__).parent
+    for path in sorted(src.rglob("*.py")):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            compile(path.read_text(encoding="utf-8"), str(path), "exec")
