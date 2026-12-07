@@ -25,3 +25,11 @@ logs/
 .DS_Store
 .vscode/
 .idea/
+TEAM.md
+PLAN.md
+TEST_REPORT.md
+REVIEW.md
+.claude/worktrees/
+.claude/logs/
+.claude/settings.local.json
+.agents/
