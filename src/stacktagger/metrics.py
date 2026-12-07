@@ -33,12 +33,23 @@ def classification_metrics(
 
 def _top_k_hits(Y_true: np.ndarray, scores: np.ndarray, k: int) -> np.ndarray:
     """Number of true labels among the top-k per question (stable sort: ties -> lowest index)."""
+    n_labels = np.asarray(scores).shape[1]
+    if not 1 <= k <= n_labels:
+        raise ValueError(f"k={k} must be between 1 and the number of labels ({n_labels})")
     top = np.argsort(-np.asarray(scores), axis=1, kind="stable")[:, :k]
     return np.take_along_axis(np.asarray(Y_true), top, axis=1).sum(axis=1)
 
 
 def precision_at_k(Y_true: np.ndarray, scores: np.ndarray, k: int) -> float:
-    """Mean over questions of |top-k ∩ true| / k."""
+    """Mean over questions of |top-k ∩ true| / k.
+
+    The denominator is always ``k``, so the score is capped at ``mean(min(|true|, k)) / k``:
+    when k exceeds the average number of true labels per question, even a perfect ranking
+    scores below 1 (e.g. P@3 <= mean(min(|true|, 3)) / 3). Read it with that bound in mind.
+
+    Raises:
+        ValueError: if ``k`` is not between 1 and the number of labels.
+    """
     return float(np.mean(_top_k_hits(Y_true, scores, k) / k))
 
 

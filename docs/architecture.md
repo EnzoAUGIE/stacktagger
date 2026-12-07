@@ -219,7 +219,7 @@ Les lots B et C ne font que **créer** `models/<leur_modèle>.py` à l'emplaceme
 |---|---|
 | `apply_thresholds(scores, thresholds)` | `(scores >= thresholds).astype(int8)` |
 | `classification_metrics(Y_true, Y_pred, labels)` | `micro_f1`, `macro_f1`, `samples_f1`, `hamming_loss`, `per_tag_f1` (dict tag → F1). Sklearn avec `zero_division=0`. |
-| `precision_at_k(Y_true, scores, k)` | moyenne sur les questions de \|top-k ∩ vrais\| / k |
+| `precision_at_k(Y_true, scores, k)` | moyenne sur les questions de \|top-k ∩ vrais\| / k. Le dénominateur est toujours k : la valeur est bornée par moyenne(min(|vrais|, k)) / k (P@3 plafonne donc sous 1 dès que les questions ont en moyenne moins de 3 tags). `ValueError` si k dépasse le nombre de labels. Cette borne est calculée à partir des données (jamais écrite à la main) dans le rapport. |
 | `recall_at_k(Y_true, scores, k)` | moyenne sur les questions de \|top-k ∩ vrais\| / \|vrais\| (les questions sans label sont ignorées) |
 | `ranking_metrics(Y_true, scores)` | `precision_at_1`, `precision_at_3`, `recall_at_3`, `lrap` (`label_ranking_average_precision_score`) |
 | `threshold_grid(cfg)` | grille croissante `[grid_start, grid_stop]` par pas de `grid_step`, **arrondie à 6 décimales** pour éviter les artefacts de `np.arange` |

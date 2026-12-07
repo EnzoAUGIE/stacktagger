@@ -1,6 +1,6 @@
 # Espace de labels restreint aux 30 tags les plus fréquents
 
-Le jeu compte 681 tags distincts, avec une très longue traîne : seuls 55 tags ont au moins 30 occurrences (`docs/EDA_FINDINGS.md` §3). On ne prédit que le **Top-30** (clé `labels.top_k: 30`). Le 30e tag a encore 55 occurrences, ce qui laisse environ 8 exemples par tag en Val et en Test avec un split 70/15/15. Le Top-30 couvre 3 573 questions sur 4 609 (77,5 %). Les 1 036 questions qui n'ont aucun tag du Top-30 sont exclues de l'entraînement et de l'évaluation, mais elles restent dans l'index de similarité.
+Le jeu compte 682 tags distincts (681 hors `null`), avec une très longue traîne : seuls 55 tags ont au moins 30 occurrences (`docs/EDA_FINDINGS.md` §3). On ne prédit que le **Top-30** (clé `labels.top_k: 30`). Le 30e tag a encore 55 occurrences, ce qui laisse environ 8 exemples par tag en Val et en Test avec un split 70/15/15. Le Top-30 couvre 3 573 questions sur 4 609 (77,5 %). Les 1 036 questions qui n'ont aucun tag du Top-30 sont exclues de l'entraînement et de l'évaluation, mais elles restent dans l'index de similarité.
 
 ## Options envisagées
 
@@ -10,7 +10,7 @@ Le jeu compte 681 tags distincts, avec une très longue traîne : seuls 55 tags 
 | 20 | 90 | 3 272 (71,0 %) | Rejeté : il couvre 6,5 points de moins que K=30, pour un gain de robustesse dont on n'a pas besoin. |
 | **30** | **55** | **3 573 (77,5 %)** | **Retenu : chaque tag garde environ 8 exemples en Val et en Test (55 × 15 %), et la couverture est de 77,5 %.** |
 | 50 | 33 | 3 847 (83,5 %) | Rejeté : les tags à 33 occurrences n'auraient qu'environ 5 exemples en Val et en Test. Les seuils par tag et le F1 par tag deviendraient du bruit. |
-| 681 (tous) | 1 | 4 609 | Rejeté : la plupart des tags n'ont qu'une poignée d'exemples, ce qui rend impossible tout apprentissage ou toute évaluation. C'est un non-objectif explicite du PRD (§2). |
+| 682 (tous) | 1 | 4 609 | Rejeté : la plupart des tags n'ont qu'une poignée d'exemples, ce qui rend impossible tout apprentissage ou toute évaluation. C'est un non-objectif explicite du PRD (§2). |
 
 ## Conséquences
 

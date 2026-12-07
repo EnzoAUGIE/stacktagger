@@ -15,7 +15,7 @@ Le texte court (15 à 150 caractères) qui résume une **Question**. C'est la se
 _Éviter_ : texte, body, phrase
 
 **Tag** :
-Un mot-clé attribué par l'auteur à une **Question** (de 1 à 5 par question, 681 distincts). Il est écrit tel quel, ponctuation comprise (`c#`, `c++`, `.net`, `asp.net-mvc`).
+Un mot-clé attribué par l'auteur à une **Question** (de 1 à 5 par question, 682 distincts avec `null`, 681 sans). Il est écrit tel quel, ponctuation comprise (`c#`, `c++`, `.net`, `asp.net-mvc`).
 _Éviter_ : catégorie, mot-clé, classe
 
 **Position du tag** :

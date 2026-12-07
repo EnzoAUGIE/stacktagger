@@ -44,11 +44,19 @@ def test_ranking_metrics_second_toy_case():
     assert m["lrap"] == pytest.approx(0.75, abs=1e-9)
 
 
-def test_precision_at_k_divides_by_k_even_when_k_exceeds_label_count():
+def test_precision_at_k_divides_by_k_so_it_is_capped_by_the_number_of_true_labels():
+    y = np.array([[1, 0, 0, 0, 0]])
+    s = np.array([[0.9, 0.5, 0.4, 0.3, 0.2]])
+    assert precision_at_k(y, s, 3) == pytest.approx(1 / 3, abs=1e-9)  # upper bound: 1 true / k
+
+
+def test_precision_and_recall_at_k_reject_k_above_the_number_of_labels():
     y = np.array([[1, 1, 1]])
     s = np.array([[0.3, 0.2, 0.1]])
-    assert precision_at_k(y, s, 5) == pytest.approx(3 / 5, abs=1e-9)
-    assert recall_at_k(y, s, 5) == pytest.approx(1.0, abs=1e-9)
+    with pytest.raises(ValueError, match="k=5"):
+        precision_at_k(y, s, 5)
+    with pytest.raises(ValueError, match="k=5"):
+        recall_at_k(y, s, 5)
 
 
 def test_recall_at_k_is_zero_when_no_question_has_a_label():
