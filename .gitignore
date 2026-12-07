@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+*.egg-info/
+
+# Données / artefacts régénérables
+data/processed/
+models/
+mlruns/
+mlartifacts/
+*.onnx
+logs/
+
+# Notebooks
+.ipynb_checkpoints/
+
+# Secrets / OS / IDE
+.env
+.DS_Store
+.vscode/
+.idea/
