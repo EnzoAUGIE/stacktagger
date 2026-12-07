@@ -464,3 +464,5 @@ Dossier absent ou vide : l'onglet affiche « Aucun rapport trouvé dans … : la
 **Encadré de recommandation.** Il est construit uniquement à partir de `Recommendation` : micro-F1 Test et IC95 du modèle recommandé, sa latence p50 comparée à celle de `distilbert`, puis, si les métriques Val sont disponibles, l'écart Val → Test et l'explication de la malédiction du gagnant. Aucun nombre n'est écrit en dur dans `app/`.
 
 **Flux des métriques Val.** `models/<name>/train_meta.json` (+ `seeds.json`) → `make val-summary` (`stacktagger.export_val`, lancé aussi par `make evaluate`) → `reports/val_metrics.json` (versionné, §9 bis) → onglet 3. Après un réentraînement, relancer `make val-summary` et committer le fichier.
+
+**Conteneurs (T12).** API, démo et MLflow sous Docker : voir [`docs/deployment.md`](deployment.md).
