@@ -47,7 +47,7 @@ def test_core_modules_import_without_torch_nor_transformers():
     code = (
         "import sys\n"
         "import stacktagger.metrics, stacktagger.tracking, stacktagger.device\n"
-        "import stacktagger.models.base, stacktagger.models.registry\n"
+        "import stacktagger.models.base, stacktagger.models.context, stacktagger.models.registry\n"
         "import stacktagger.data.make_dataset, stacktagger.train, stacktagger.evaluate\n"
         "heavy = ('torch', 'transformers', 'sentence_transformers')\n"
         "bad = [m for m in heavy if m in sys.modules]\n"

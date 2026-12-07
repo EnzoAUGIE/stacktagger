@@ -169,12 +169,43 @@ class TagModel(Protocol):
 
 Invariants que doit respecter **toute** implémentation :
 
-1. **Constructeur** : `__init__(self, labels: list[str], params: dict[str, Any], seed: int)`. `params` est la section `models.<name>` de la config. Le registre ne connaît que cette signature.
+1. **Constructeur** : `__init__(self, labels: list[str], params: dict[str, Any], seed: int, *, context: ModelContext | None = None)`. `params` est la section `models.<name>` de la config, `seed` la seed globale et `context` un `ModelContext` (voir ci-dessous), **toujours passé par mot-clé** `context=`. Le registre ne connaît que cette signature. `create_model` fournit toujours le contexte ; il vaut `None` seulement quand `load` reconstruit un modèle entraîné (l'inférence n'en a pas besoin) ou dans les tests qui instancient un modèle directement.
 2. `fit` apprend sur Train, règle tout (hyperparamètres, arrêt anticipé, **seuils par tag** via `metrics.optimize_thresholds`) **sur Val uniquement**, puis retourne `self`.
 3. `predict_proba([])` renvoie un tableau de forme `(0, n_labels)`. Les colonnes suivent l'ordre de `labels`.
 4. `save` écrit **dans le dossier** `path` (en le créant au besoin) tout ce qu'il faut pour `load` : poids, `labels`, `thresholds`. Après un aller-retour `save`/`load`, `predict_proba` renvoie les mêmes valeurs (à `1e-6` près).
 5. `load` charge sur CPU par défaut. Il n'a pas besoin de la config.
 6. Le module d'un modèle n'importe ses dépendances lourdes (torch, transformers, sentence-transformers) **qu'au niveau du module de ce modèle**, jamais depuis `base.py`, `registry.py`, `metrics.py`, `train.py` ou `evaluate.py`.
+
+### Contexte des modèles (`stacktagger.models.context`)
+
+`ModelContext` est un objet immuable et typé construit à partir de `Config` par `create_model`. Il donne aux modèles les réglages globaux dont ils ont besoin en plus de leur section `models.<name>`, sans chemin ni hyperparamètre en dur :
+
+```python
+@dataclass(frozen=True)
+class ModelContext:
+    thresholds: ThresholdsConfig  # section thresholds.* (grid_start, grid_stop, grid_step, default)
+    dataset_path: Path  # paths.dataset
+    embeddings_path: Path  # paths.embeddings (cache MiniLM)
+
+    @classmethod
+    def from_config(cls, cfg: Config) -> ModelContext: ...
+```
+
+Il vit dans un module léger dédié pour que les modèles l'importent sans dépendre du registre. Exemple d'implémentation :
+
+```python
+from stacktagger.models.context import ModelContext
+
+
+class NaiveModel:
+    name = "naive"
+
+    def __init__(self, labels, params, seed, *, context: ModelContext | None = None) -> None:
+        self.labels, self.params, self.seed, self.context = list(labels), params, seed, context
+        # sans contexte (load), les seuils sont relus depuis labels_thresholds.json
+        default = context.thresholds.default if context else np.nan
+        self.thresholds = np.full(len(self.labels), default)
+```
 
 Fonctions associées dans `base.py` :
 - `predict_tags(model, texts) -> np.ndarray` (0/1, règle `score >= seuil`). Il n'y a **pas de repli « au moins un tag »** (ADR 0004).
@@ -193,6 +224,7 @@ MODEL_REGISTRY: dict[str, str] = {
 def available_models() -> list[str]                       # registry keys, declaration order
 def get_model_class(name: str) -> type[TagModel]          # importlib, lazily
 def create_model(name: str, cfg: Config, labels: list[str]) -> TagModel
+    # = cls(labels, cfg.models[name], cfg.seed, context=ModelContext.from_config(cfg))
 def load_model(name: str, cfg: Config) -> TagModel        # from cfg.paths.models_dir / name
 ```
 
