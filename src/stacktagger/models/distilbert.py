@@ -29,6 +29,7 @@ HF_DIR = "hf"  # save_pretrained output: weights, config and tokenizer
 PARAMS_FILE = "distilbert.json"
 SEEDS_FILE = "seeds.json"
 HISTORY_FILE = "history.json"
+_CURVES = ("train_loss", "val_micro_f1", "epoch_time_s")  # logged to MLflow per seed and epoch
 
 _INT_PARAMS = (
     "max_length",
@@ -247,6 +248,7 @@ class DistilBertModel:
                 "steps": len(losses),
             }
             self.history.append(entry)
+            _log_epoch(entry)
             logger.info("seed %d epoch %d: %s", seed, epoch, entry)
 
             keep_going = stopper.update(val_micro_f1)
@@ -369,6 +371,23 @@ def _load_backbone(pretrained: str, n_labels: int) -> tuple[Any, Any]:
         pretrained, num_labels=n_labels, problem_type="multi_label_classification"
     )
     return tokenizer, network
+
+
+def _log_epoch(entry: dict[str, Any]) -> None:
+    """Log one epoch's curves as ``seed<s>.<metric>`` at ``step=epoch`` if an MLflow run is active.
+
+    ``train.train_model`` keeps its run open during ``fit``; without an active run this is a no-op
+    (it never starts an implicit run).
+    """
+    import mlflow
+
+    if mlflow.active_run() is None:
+        return
+    prefix = f"seed{entry['seed']}"
+    mlflow.log_metrics(
+        {f"{prefix}.{key}": float(entry[key]) for key in _CURVES},
+        step=entry["epoch"],
+    )
 
 
 def _write_json(path: Path, payload: Any) -> None:

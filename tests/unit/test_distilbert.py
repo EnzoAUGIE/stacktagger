@@ -170,6 +170,53 @@ def test_module_neither_loads_the_config_nor_defines_its_own_threshold_grid():
     assert "load_config" not in vars(distilbert)
 
 
+# --- MLflow curves ----------------------------------------------------------------------------
+
+
+def _entry(epoch: int, seed: int = 42) -> dict:
+    return {
+        "seed": seed,
+        "epoch": epoch,
+        "train_loss": 1.0 / epoch,
+        "val_micro_f1": 0.1 * epoch,
+        "train_pass_s": 2.0,
+        "epoch_time_s": 2.5,
+        "steps": 10,
+    }
+
+
+def test_log_epoch_logs_the_curves_by_seed_with_the_epoch_as_step(tmp_project):
+    import mlflow
+
+    from stacktagger.tracking import mlflow_run, tracking_uri
+
+    cfg = tmp_project.model_copy(
+        update={"mlflow": tmp_project.mlflow.model_copy(update={"enabled": True})}
+    )
+    with mlflow_run(cfg, "train-distilbert") as run:
+        for epoch in (1, 2, 3):
+            distilbert._log_epoch(_entry(epoch))
+        distilbert._log_epoch(_entry(1, seed=43))
+        run_id = run.info.run_id
+
+    client = mlflow.MlflowClient(tracking_uri=tracking_uri(cfg))
+    history = client.get_metric_history(run_id, "seed42.val_micro_f1")
+    assert [(m.step, m.value) for m in history] == [(1, 0.1), (2, 0.2), (3, pytest.approx(0.3))]
+    assert len(client.get_metric_history(run_id, "seed42.train_loss")) == 3
+    assert len(client.get_metric_history(run_id, "seed42.epoch_time_s")) == 3
+    assert len(client.get_metric_history(run_id, "seed43.val_micro_f1")) == 1
+
+
+def test_log_epoch_without_an_active_run_is_a_no_op(tmp_path, monkeypatch):
+    import mlflow
+
+    monkeypatch.chdir(tmp_path)  # an implicit run would create ./mlruns here
+    assert mlflow.active_run() is None
+    distilbert._log_epoch(_entry(1))
+    assert mlflow.active_run() is None
+    assert not (tmp_path / "mlruns").exists()
+
+
 # --- Training, prediction and persistence (torch, slow) ---------------------------------------
 
 KEYWORDS = ("python", "java", "sql")
