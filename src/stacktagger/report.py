@@ -16,6 +16,7 @@ source drops its section and says what to run. ``python -m stacktagger.report``
 
 from __future__ import annotations
 
+import itertools
 import json
 import logging
 import math
@@ -298,4 +299,199 @@ def load_sources(cfg: Config) -> ReportSources:
         encoder_size_mb=_encoder_sizes(cfg, test),
         config_facts=_config_facts(cfg),
         warnings=tuple(warnings),
+    )
+
+
+# --- derived facts: every comparative sentence of the report is decided here ---------------
+
+MICRO_F1 = ("classification", "micro_f1")
+CI95 = ("robustness", "micro_f1_ci95")
+LATENCY_SINGLE_P50 = ("ops", "latency_ms", "single", "p50")
+MODEL_SIZE = ("ops", "model_size_mb")
+TIE_BREAK_RANKING = ("precision_at_1", "recall_at_3")  # product use: suggest a few tags
+
+
+@dataclass(frozen=True)
+class Gap:
+    model: str
+    val: float
+    test: float
+    gap: float  # Val - Test micro-F1 (positive = worse on Test)
+    relative: float | None  # gap - gap of BASELINE_MODEL
+    seeds_mean_gap: float | None  # seeds mean (Val) - Test, models trained on several seeds
+
+
+@dataclass(frozen=True)
+class NoiseVerdict:
+    model: str
+    gap: float
+    ratio: float | None  # gap / noise
+    exceeds: bool  # gap > noise
+
+
+@dataclass(frozen=True)
+class NoiseAssessment:
+    baseline_gap: float
+    noise: float  # |gap of BASELINE_MODEL|
+    verdicts: list[NoiseVerdict]  # other models, by increasing gap
+    largest: str | None  # model exceeding the noise the most
+
+
+@dataclass(frozen=True)
+class RecommendationFacts:
+    recommended: str
+    fallback: str
+    micro: dict[str, float]
+    ci: dict[str, tuple[float, float] | None]
+    ci_overlap: bool | None
+    micro_leader: str | None  # None on a tie
+    micro_diff: float  # |recommended - fallback|
+    ranking: dict[str, dict[str, float | None]]  # metric -> model -> value
+    ranking_leaders: dict[str, str | None]
+    latency: dict[str, float | None]
+    faster: str | None
+    latency_ratio: float | None  # slower / faster
+    size: dict[str, float | None]
+    larger: str | None
+    size_ratio: float | None  # larger / smaller
+
+
+def _ci(data: dict[str, Any]) -> tuple[float, float] | None:
+    value = _get(data, *CI95)
+    if isinstance(value, list | tuple) and len(value) == 2:
+        return float(value[0]), float(value[1])
+    return None
+
+
+def _val_test_gaps(sources: ReportSources) -> list[Gap]:
+    """Val - Test micro-F1 of every model with both reports, by increasing gap."""
+    raw: list[tuple[str, float, float, float | None]] = []
+    for name, data in sources.test.items():
+        val = _get(sources.val.get(name), *MICRO_F1)
+        test = _get(data, *MICRO_F1)
+        if val is None or test is None:
+            continue
+        seeds_mean = _get(sources.val.get(name), "seeds", "mean")
+        raw.append((name, float(val), float(test), seeds_mean))
+    base = next((val - test for name, val, test, _ in raw if name == BASELINE_MODEL), None)
+    gaps = [
+        Gap(
+            model=name,
+            val=val,
+            test=test,
+            gap=val - test,
+            relative=None if base is None else (val - test) - base,
+            seeds_mean_gap=None if seeds_mean is None else float(seeds_mean) - test,
+        )
+        for name, val, test, seeds_mean in raw
+    ]
+    return sorted(gaps, key=lambda g: g.gap)
+
+
+def _noise_assessment(gaps: list[Gap]) -> NoiseAssessment | None:
+    """|gap of naive| as the sampling noise; does each other gap exceed it?"""
+    base = next((g for g in gaps if g.model == BASELINE_MODEL), None)
+    if base is None:
+        return None
+    noise = abs(base.gap)
+    verdicts = [
+        NoiseVerdict(
+            model=g.model,
+            gap=g.gap,
+            ratio=g.gap / noise if noise > 0 else None,
+            exceeds=g.gap > noise,
+        )
+        for g in gaps
+        if g.model != BASELINE_MODEL
+    ]
+    exceeding = [v for v in verdicts if v.exceeds]
+    largest = max(exceeding, key=lambda v: v.gap).model if exceeding else None
+    return NoiseAssessment(base.gap, noise, verdicts, largest)
+
+
+def _order_follows_candidates(
+    gaps: list[Gap], candidates: dict[str, int]
+) -> tuple[bool, list[str], list[str]]:
+    """Does the increasing-gap order match the increasing number of Val candidates?"""
+    by_gap = [g.model for g in gaps if g.model in candidates]
+    by_candidates = sorted(by_gap, key=lambda m: candidates[m])
+    increasing = all(candidates[a] < candidates[b] for a, b in itertools.pairwise(by_gap))
+    return increasing, by_gap, by_candidates
+
+
+def _ci_overlap(a: tuple[float, float], b: tuple[float, float]) -> bool:
+    """Do two intervals share at least one point (touching intervals overlap)?"""
+    return max(a[0], b[0]) <= min(a[1], b[1])
+
+
+def _overlap_matrix(sources: ReportSources) -> dict[tuple[str, str], bool | None]:
+    """CI95 overlap of every ordered pair of models; ``None`` if a CI is missing."""
+    cis = {name: _ci(data) for name, data in sources.test.items()}
+    matrix: dict[tuple[str, str], bool | None] = {}
+    for a, ci_a in cis.items():
+        for b, ci_b in cis.items():
+            if a != b:
+                matrix[(a, b)] = None if ci_a is None or ci_b is None else _ci_overlap(ci_a, ci_b)
+    return matrix
+
+
+def _best_by(sources: ReportSources, path: tuple[str, ...], higher_is_better: bool) -> str | None:
+    """Model with the best value at ``path`` in its Test report (``None`` if no value)."""
+    values = {
+        name: v for name, data in sources.test.items() if (v := _get(data, *path)) is not None
+    }
+    if not values:
+        return None
+    pick = max if higher_is_better else min
+    return pick(values, key=lambda name: values[name])
+
+
+def _leader(values: dict[str, float | None], higher_is_better: bool) -> str | None:
+    """Model with the strictly best value of two; ``None`` on a tie or a missing value."""
+    if any(v is None for v in values.values()) or len(set(values.values())) < len(values):
+        return None
+    pick = max if higher_is_better else min
+    return pick(values, key=lambda name: values[name])
+
+
+def _ratio(values: dict[str, float | None], larger: str | None) -> float | None:
+    if larger is None:
+        return None
+    smaller = next(v for name, v in values.items() if name != larger)
+    return None if not smaller else values[larger] / smaller
+
+
+def _recommendation_facts(sources: ReportSources) -> RecommendationFacts | None:
+    """Test-only comparison of the recommended model with its fallback."""
+    rec, fb = sources.recommended, sources.fallback
+    if fb is None or rec not in sources.test or fb not in sources.test:
+        return None
+    pair = {rec: sources.test[rec], fb: sources.test[fb]}
+    micro = {name: float(_get(d, *MICRO_F1)) for name, d in pair.items()}
+    ci = {name: _ci(d) for name, d in pair.items()}
+    ranking = {
+        metric: {name: _get(d, "ranking", metric) for name, d in pair.items()}
+        for metric in TIE_BREAK_RANKING
+    }
+    latency = {name: _get(d, *LATENCY_SINGLE_P50) for name, d in pair.items()}
+    size = {name: _get(d, *MODEL_SIZE) for name, d in pair.items()}
+    faster = _leader(latency, higher_is_better=False)
+    larger = _leader(size, higher_is_better=True)
+    slower = None if faster is None else next(n for n in pair if n != faster)
+    return RecommendationFacts(
+        recommended=rec,
+        fallback=fb,
+        micro=micro,
+        ci=ci,
+        ci_overlap=None if None in ci.values() else _ci_overlap(ci[rec], ci[fb]),
+        micro_leader=_leader(dict(micro), higher_is_better=True),
+        micro_diff=abs(micro[rec] - micro[fb]),
+        ranking=ranking,
+        ranking_leaders={m: _leader(v, higher_is_better=True) for m, v in ranking.items()},
+        latency=latency,
+        faster=faster,
+        latency_ratio=_ratio(latency, slower),
+        size=size,
+        larger=larger,
+        size_ratio=_ratio(size, larger),
     )
