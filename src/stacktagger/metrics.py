@@ -53,6 +53,20 @@ def precision_at_k(Y_true: np.ndarray, scores: np.ndarray, k: int) -> float:
     return float(np.mean(_top_k_hits(Y_true, scores, k) / k))
 
 
+def precision_at_k_upper_bound(Y_true: np.ndarray, k: int) -> float:
+    """Best reachable P@k for these labels: ``mean(min(|true|, k)) / k`` (0.0 without question).
+
+    Raises:
+        ValueError: if ``k < 1``.
+    """
+    if k < 1:
+        raise ValueError(f"k={k} must be >= 1")
+    n_true = np.asarray(Y_true).sum(axis=1)
+    if n_true.size == 0:
+        return 0.0
+    return float(np.mean(np.minimum(n_true, k)) / k)
+
+
 def recall_at_k(Y_true: np.ndarray, scores: np.ndarray, k: int) -> float:
     """Mean over questions of |top-k ∩ true| / |true|; questions without label are ignored."""
     n_true = np.asarray(Y_true).sum(axis=1)

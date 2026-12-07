@@ -11,6 +11,7 @@ from stacktagger.metrics import (
     classification_metrics,
     optimize_thresholds,
     precision_at_k,
+    precision_at_k_upper_bound,
     ranking_metrics,
     recall_at_k,
     threshold_grid,
@@ -140,3 +141,28 @@ def test_bootstrap_ci_contains_point_estimate_on_realistic_data():
     point = classification_metrics(y, p, list("abcde"))["micro_f1"]
     low, high = bootstrap_ci(y, p, n_resamples=500, confidence=0.95, seed=0)
     assert low <= point <= high
+
+
+def test_precision_at_k_upper_bound_caps_each_question_at_k_true_labels():
+    # 1, 2 and 4 true labels with k = 3 -> (1 + 2 + 3) / 3 / 3 questions = 2/3
+    Y = np.zeros((3, 5), dtype=np.int8)
+    Y[0, :1] = 1
+    Y[1, :2] = 1
+    Y[2, :4] = 1
+    assert precision_at_k_upper_bound(Y, 3) == pytest.approx(2 / 3)
+
+
+def test_precision_at_k_upper_bound_is_reached_by_a_perfect_ranking():
+    Y = np.array([[1, 0, 1, 0], [0, 1, 0, 0], [0, 0, 0, 0]])
+    scores = Y.astype(float)
+    assert precision_at_k(Y, scores, 3) == pytest.approx(precision_at_k_upper_bound(Y, 3))
+    assert precision_at_k_upper_bound(Y, 3) == pytest.approx(1 / 3)
+
+
+def test_precision_at_k_upper_bound_of_zero_question_is_zero():
+    assert precision_at_k_upper_bound(np.zeros((0, 4), dtype=np.int8), 3) == 0.0
+
+
+def test_precision_at_k_upper_bound_rejects_k_below_one():
+    with pytest.raises(ValueError):
+        precision_at_k_upper_bound(np.ones((2, 3), dtype=np.int8), 0)
