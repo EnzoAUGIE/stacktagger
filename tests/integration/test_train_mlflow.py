@@ -95,3 +95,18 @@ def test_run_artifacts_stay_under_the_configured_mlruns_dir(
     mlruns = mlflow_project.paths.mlruns.resolve()
     assert artifact_uri.startswith(mlruns.as_uri()), artifact_uri
     assert list(mlruns.rglob(PER_TAG_ARTIFACT))
+
+
+def test_train_meta_keeps_per_tag_f1_with_original_tag_names(
+    mlflow_project: Config, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(registry.MODEL_REGISTRY, "naive", FAKE)
+    meta = train_model("naive", mlflow_project)
+
+    path = mlflow_project.paths.models_dir / "naive" / "train_meta.json"
+    on_disk = json.loads(path.read_text(encoding="utf-8"))
+    assert on_disk == meta
+    per_tag = on_disk["val"]["classification"]["per_tag_f1"]
+    assert {"c#", "c++", ".net"} <= set(per_tag)
+    assert not any("sharp" in tag or "plus" in tag for tag in per_tag)
+    assert on_disk["mlflow_run_id"] is not None
