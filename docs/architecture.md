@@ -48,6 +48,7 @@ paths:
   mlruns: mlruns
   similarity_index: models/similarity_index      # index MiniLM des titres (T09)
   similarity_report: reports/similarity.json     # tag-overlap@k + latence (T09)
+  val_metrics: reports/val_metrics.json          # copie des métriques val de train_meta.json (T11)
   serving: configs/serving.yaml                  # modèles servis par l'API (T10)
 
 labels:
@@ -318,6 +319,37 @@ Les valeurs `0.0` et `536` sont de **purs exemples de type** : aucun de ces chif
 - `extra` est libre (par exemple, la moyenne ± l'écart-type sur 3 seeds pour M2). Le rapport (T15) l'ignore s'il ne le connaît pas.
 
 Toute évolution incompatible du schéma incrémente `schema_version`. Le test `tests/unit/test_evaluate.py::test_metrics_json_schema` vérifie la présence de toutes ces clés.
+
+## 9 bis. Schéma de `reports/val_metrics.json` (version 1)
+
+Les métriques **Val** n'existent que dans `models/<name>/train_meta.json` (clé `val`, écrite par `train.py`), dossier gitignoré que la démo ne lit jamais. `stacktagger.export_val` (`make val-summary`, lancé aussi en fin de `make evaluate`) les **recopie** dans `reports/val_metrics.json` (chemin `paths.val_metrics`). Ce fichier est versionné et volontairement placé **hors** de `reports/metrics/` pour ne pas être pris pour un rapport de Test.
+
+```json
+{
+  "schema_version": 1,
+  "split": "val",
+  "generated_at": "YYYY-MM-DDTHH:MM:SSZ",
+  "source": "models/<name>/train_meta.json (+ seeds.json)",
+  "models": {
+    "<name>": {
+      "trained_at": "... | null",
+      "n_val": 0,
+      "classification": {"micro_f1": 0.0, "macro_f1": 0.0, "samples_f1": 0.0, "hamming_loss": 0.0},
+      "ranking": {"precision_at_1": 0.0, "precision_at_3": 0.0, "recall_at_3": 0.0, "lrap": 0.0},
+      "train_time_s": 0.0,
+      "train_device": "cpu",
+      "seeds": {"mean": 0.0, "std": 0.0, "per_seed": [{"seed": 0, "best_epoch": 0, "val_micro_f1": 0.0}]}
+    }
+  }
+}
+```
+
+Les valeurs `0` et `0.0` sont de purs exemples de type. Règles :
+- **Recopie de `train_meta.json`, aucun calcul ni arrondi.** `val.classification` est recopié sans `per_tag_f1`, `val.ranking` tel quel ; `trained_at`, `n_val`, `train_time_s` et `train_device` viennent de la racine de `train_meta.json`. Une clé absente vaut `null`.
+- `seeds` : le bloc `seeds` de `train_meta.json` s'il existe, sinon le contenu de `models/<name>/seeds.json` (moyenne ± écart-type déjà calculés par l'entraînement DistilBERT), sinon `null`. Pour `distilbert`, `classification.micro_f1` est celui de la **meilleure** seed (le modèle servi), `seeds.mean` la moyenne des seeds.
+- Un `train_meta.json` illisible est ignoré (WARNING). Sans aucun `train_meta.json`, le fichier existant n'est pas écrasé et la commande se termine avec le code 0.
+- Modèles triés par nom. `trained_at` permet de détecter un fichier désynchronisé des modèles.
+- **Réutilisé par T15** (tableau Val vs Test) et par la démo (T11). Toute évolution incompatible incrémente `schema_version`.
 
 ## 10. Encodeur de phrases (`stacktagger.models.encoder`, #25)
 

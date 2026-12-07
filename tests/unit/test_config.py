@@ -91,6 +91,7 @@ def test_serving_and_similarity_paths_are_resolved_under_the_root(tmp_path):
     cfg = load_config(_write_project_config(tmp_path))
     assert cfg.paths.similarity_index == tmp_path / "models/similarity_index"
     assert cfg.paths.similarity_report == tmp_path / "reports/similarity.json"
+    assert cfg.paths.val_metrics == tmp_path / "reports/val_metrics.json"
     assert cfg.paths.serving == tmp_path / "configs/serving.yaml"
 
 

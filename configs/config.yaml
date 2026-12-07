@@ -13,6 +13,7 @@ paths:
   mlruns: mlruns
   similarity_index: models/similarity_index      # index MiniLM des titres (T09)
   similarity_report: reports/similarity.json     # tag-overlap@k + latence (T09)
+  val_metrics: reports/val_metrics.json          # copie des métriques val de train_meta.json (T11)
   serving: configs/serving.yaml                  # modèles servis par l'API (T10)
 
 labels:
