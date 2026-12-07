@@ -1282,3 +1282,144 @@ def render_markdown(sources: ReportSources, figures: dict[str, Path], report_pat
         _section_measures(sources),
     ]
     return "\n\n".join("\n".join(lines) for lines in sections) + "\n"
+
+
+# --- figures -------------------------------------------------------------------------------
+
+FIGURES = {  # file names under paths.figures_dir
+    "f1_bars": "comparison_f1_bars.png",
+    "per_tag": "comparison_per_tag_f1.png",
+    "quality_latency": "comparison_quality_latency.png",
+    "curves": "distilbert_training_curves.png",
+}
+FIGURE_DPI = 120
+
+
+def _save(fig: Any, path: Path) -> Path:
+    import matplotlib.pyplot as plt
+
+    fig.tight_layout()
+    fig.savefig(path, dpi=FIGURE_DPI)
+    plt.close(fig)
+    return path
+
+
+def _figure_f1_bars(sources: ReportSources, path: Path) -> Path:
+    import matplotlib.pyplot as plt
+
+    names = _ordered_by_micro(sources)
+    micro = [_get(sources.test[n], *MICRO_F1) or 0 for n in names]
+    macro = [_get(sources.test[n], "classification", "macro_f1") or 0 for n in names]
+    cis = [_ci(sources.test[n]) for n in names]
+    yerr = np.array(
+        [[m - ci[0], ci[1] - m] if ci else [0, 0] for m, ci in zip(micro, cis, strict=True)]
+    ).T
+    x = np.arange(len(names))
+    width = 1 / 3
+    fig, ax = plt.subplots(figsize=(8, 4))
+    ax.bar(x - width / 2, micro, width, yerr=yerr, capsize=4, label="micro-F1 (IC95)")
+    ax.bar(x + width / 2, macro, width, label="macro-F1")
+    ax.set_xticks(x, [_label(n) for n in names])
+    ax.set_ylabel("F1 (Test)")
+    ax.set_ylim(0, 1)
+    ax.set_title("micro-F1 et macro-F1 sur le Test")
+    ax.legend()
+    return _save(fig, path)
+
+
+def _figure_per_tag(sources: ReportSources, path: Path) -> Path:
+    import matplotlib.pyplot as plt
+
+    names = _ordered_by_micro(sources)
+    tags = list(_first(sources, "labels") or [])
+    matrix = np.array(
+        [
+            [
+                _get(sources.test[n], "classification", "per_tag_f1", t)
+                if _get(sources.test[n], "classification", "per_tag_f1", t) is not None
+                else np.nan
+                for n in names
+            ]
+            for t in tags
+        ],
+        dtype=float,
+    ).reshape(len(tags), len(names))
+    fig, ax = plt.subplots(figsize=(2 * len(names) + 3, len(tags) // 3 + 3))
+    image = ax.imshow(matrix, aspect="auto", cmap="viridis", vmin=0, vmax=1)
+    ax.set_xticks(range(len(names)), [_label(n) for n in names])
+    ax.set_yticks(range(len(tags)), tags)
+    for i, j in itertools.product(range(len(tags)), range(len(names))):
+        if not np.isnan(matrix[i, j]):
+            ax.text(j, i, f"{matrix[i, j]:.2f}", ha="center", va="center", color="white")
+    fig.colorbar(image, ax=ax, label="F1 (Test)")
+    ax.set_title("F1 par tag sur le Test (tags par fréquence décroissante)")
+    return _save(fig, path)
+
+
+def _figure_quality_latency(sources: ReportSources, path: Path) -> Path:
+    import matplotlib.pyplot as plt
+
+    names = _ordered_by_micro(sources)
+    latency = {n: _get(sources.test[n], *LATENCY_SINGLE_P50) for n in names}
+    positive = [v for v in latency.values() if v]
+    floor = min(positive) / 2 if positive else 1  # log scale: zero latencies drawn at a floor
+    fig, ax = plt.subplots(figsize=(7, 5))
+    for name in names:
+        micro = _get(sources.test[name], *MICRO_F1)
+        if micro is None:
+            continue
+        x = latency[name] or floor
+        ci = _ci(sources.test[name])
+        yerr = [[micro - ci[0]], [ci[1] - micro]] if ci else None
+        marker = "*" if name == sources.recommended else ("s" if name == sources.fallback else "o")
+        ax.errorbar(x, micro, yerr=yerr, fmt=marker, markersize=10, capsize=4)
+        ax.annotate(_label(name, sources), (x, micro), textcoords="offset points", xytext=(6, 6))
+    ax.set_xscale("log")
+    ax.set_xlabel("Latence p50 sur 1 titre (ms, échelle log)")
+    ax.set_ylabel("micro-F1 Test (IC95)")
+    ax.set_title("Qualité vs latence (étoile : recommandé, carré : repli)")
+    return _save(fig, path)
+
+
+def _figure_curves(sources: ReportSources, path: Path) -> Path:
+    import matplotlib.pyplot as plt
+
+    history = sources.history or []
+    per_seed = _get(sources.val.get(CURVES_MODEL), "seeds", "per_seed") or []
+    best_epochs = {s["seed"]: s["best_epoch"] for s in per_seed}
+    fig, (ax_loss, ax_f1) = plt.subplots(1, 2, figsize=(11, 4))
+    for seed in sorted({row["seed"] for row in history}):
+        rows = sorted((r for r in history if r["seed"] == seed), key=lambda r: r["epoch"])
+        epochs = [r["epoch"] for r in rows]
+        f1 = [r["val_micro_f1"] for r in rows]
+        ax_loss.plot(epochs, [r["train_loss"] for r in rows], marker="o", label=f"seed {seed}")
+        (line,) = ax_f1.plot(epochs, f1, marker="o", label=f"seed {seed}")
+        best = best_epochs.get(seed, epochs[int(np.argmax(f1))])
+        best_f1 = next((r["val_micro_f1"] for r in rows if r["epoch"] == best), None)
+        if best_f1 is not None:
+            ax_f1.scatter([best], [best_f1], s=150, marker="*", color=line.get_color(), zorder=3)
+    ax_loss.set(xlabel="epoch", ylabel="perte d'entraînement", title="Perte (Train)")
+    ax_f1.set(xlabel="epoch", ylabel="micro-F1 (Val)", title="micro-F1 Val (étoile : meilleure)")
+    ax_loss.legend()
+    ax_f1.legend()
+    return _save(fig, path)
+
+
+def make_figures(sources: ReportSources, figures_dir: Path) -> dict[str, Path]:
+    """Write the report figures under ``figures_dir``; ``{key: path}`` of those written."""
+    import matplotlib
+
+    matplotlib.use("Agg")
+    if not sources.test:
+        return {}
+    figures_dir.mkdir(parents=True, exist_ok=True)
+    figures = {
+        "f1_bars": _figure_f1_bars(sources, figures_dir / FIGURES["f1_bars"]),
+        "per_tag": _figure_per_tag(sources, figures_dir / FIGURES["per_tag"]),
+        "quality_latency": _figure_quality_latency(
+            sources, figures_dir / FIGURES["quality_latency"]
+        ),
+    }
+    if sources.history:
+        figures["curves"] = _figure_curves(sources, figures_dir / FIGURES["curves"])
+    return figures
