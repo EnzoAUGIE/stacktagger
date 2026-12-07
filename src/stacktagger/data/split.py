@@ -23,9 +23,13 @@ def stratified_split(
     the same seed, cuts the rest into ``val`` and ``test``. Returns sorted ``post_id`` arrays.
 
     Raises:
-        ValueError: if ``post_ids`` and ``Y`` differ in length or ``post_ids`` has duplicates.
+        ValueError: if the ratios do not sum to 1, if ``post_ids`` and ``Y`` differ in length
+            or if ``post_ids`` has duplicates.
         RuntimeError: if the parts are not disjoint or do not cover the input.
     """
+    total = ratios["train"] + ratios["val"] + ratios["test"]
+    if abs(total - 1.0) > 1e-9:
+        raise ValueError(f"Split ratios must sum to 1, got {total}")
     post_ids = np.asarray(post_ids)
     if len(post_ids) != len(Y):
         raise ValueError(f"post_ids and Y must have the same length: {len(post_ids)} != {len(Y)}")

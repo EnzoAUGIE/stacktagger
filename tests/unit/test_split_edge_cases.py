@@ -107,3 +107,16 @@ def test_config_rejects_ratios_not_summing_to_one(tmp_path, ratios):
     path.write_text(yaml.safe_dump(raw), encoding="utf-8")
     with pytest.raises(ValueError, match="sum to 1"):
         load_config(path)
+
+
+@pytest.mark.parametrize(
+    "ratios",
+    [
+        {"train": 0.6, "val": 0.15, "test": 0.15},
+        {"train": 0.7, "val": 0.2, "test": 0.2},
+    ],
+)
+def test_ratios_not_summing_to_one_raise_clear_value_error(ratios):
+    post_ids, Y = _data()
+    with pytest.raises(ValueError, match="sum to 1"):
+        stratified_split(post_ids, Y, ratios, seed=42)
