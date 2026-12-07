@@ -23,7 +23,7 @@ dependencies = [
 [project.optional-dependencies]
 dl = ["torch", "transformers", "sentence-transformers", "accelerate"]
 app = ["streamlit"]
-dev = ["pytest", "pytest-cov", "ruff", "httpx", "ipykernel", "nbconvert"]
+dev = ["pytest", "pytest-cov", "ruff", "httpx", "ipykernel", "nbconvert", "nbformat"]
 extra = ["bertopic", "onnxruntime", "optimum[onnxruntime]"]
 
 [build-system]
@@ -44,9 +44,17 @@ select = ["E", "F", "I", "UP", "B", "SIM"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-markers = ["slow: non-regression tests on real training (run with -m slow)"]
+markers = [
+    "slow: long tests on real data or real models, run locally only (-m slow)",
+    "regression: M1 non-regression on the real Split, run in CI without dl (-m regression)",
+]
 addopts = "-m 'not slow'"
 
 [tool.coverage.run]
 source = ["stacktagger"]
 omit = ["*/models/distilbert.py"]
+
+[tool.coverage.report]
+fail_under = 80
+show_missing = true
+exclude_also = ["if __name__ == .__main__.:", "if TYPE_CHECKING:"]

@@ -2,7 +2,8 @@
 
 The real dataset and Split are rebuilt from the versioned CSV under ``tmp_path`` (same config,
 same seed). Trains on Train, tunes on Val, never reads Test and never writes to ``models/``.
-Run with ``uv run pytest -q -m slow tests/integration/test_tfidf_linear_regression.py``.
+Run with ``uv run pytest -q -m regression`` (CI job ``regression``); also selected by ``-m slow``.
+Needs neither the ``dl`` extra nor any Hugging Face download.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ from stacktagger.models.registry import create_model
 
 
 @pytest.mark.slow
+@pytest.mark.regression
 def test_tfidf_linear_val_micro_f1_stays_above_the_regression_floor(tmp_path):
     cfg = load_config()
     processed = cfg.paths.model_copy(

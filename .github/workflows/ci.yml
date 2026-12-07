@@ -8,8 +8,8 @@ jobs:
   lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2  # pas de tag majeur flottant depuis v8
         with:
           enable-cache: true
           python-version: "3.11"
@@ -20,11 +20,29 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2  # pas de tag majeur flottant depuis v8
         with:
           enable-cache: true
           python-version: "3.11"
       # Ni l'extra dl ni l'extra app : la CI teste avec des modèles factices.
       - run: uv sync --locked --extra dev
       - run: uv run pytest -q --cov=stacktagger --cov-report=term-missing --cov-report=xml
+
+  regression:
+    runs-on: ubuntu-latest
+    env:
+      HF_HUB_OFFLINE: "1"  # aucun téléchargement Hugging Face dans ce job
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2  # pas de tag majeur flottant depuis v8
+        with:
+          enable-cache: true
+          python-version: "3.11"
+      # Non-régression de M1 (TF-IDF) uniquement : reconstruit le split depuis data/raw dans
+      # tmp_path, sans extra dl ni téléchargement Hugging Face. Les autres tests @slow
+      # (DistilBERT, MiniLM réel) restent locaux (make test-slow).
+      - run: uv sync --locked --extra dev
+      - run: uv run pytest -q -m regression
+
+  # docker : job de build reporté à la phase 4 (T12)

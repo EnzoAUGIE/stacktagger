@@ -3,10 +3,10 @@ revision = 3
 requires-python = "==3.11.*"
 resolution-markers = [
     "python_full_version >= '3.11.5' and sys_platform == 'win32'",
-    "python_full_version < '3.11.5' and sys_platform == 'win32'",
     "python_full_version >= '3.11.5' and sys_platform == 'emscripten'",
-    "python_full_version < '3.11.5' and sys_platform == 'emscripten'",
     "python_full_version >= '3.11.5' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+    "python_full_version < '3.11.5' and sys_platform == 'win32'",
+    "python_full_version < '3.11.5' and sys_platform == 'emscripten'",
     "python_full_version < '3.11.5' and sys_platform != 'emscripten' and sys_platform != 'win32'",
 ]
 
@@ -2654,6 +2654,7 @@ dev = [
     { name = "httpx" },
     { name = "ipykernel" },
     { name = "nbconvert" },
+    { name = "nbformat" },
     { name = "pytest" },
     { name = "pytest-cov" },
     { name = "ruff" },
@@ -2681,6 +2682,7 @@ requires-dist = [
     { name = "matplotlib" },
     { name = "mlflow" },
     { name = "nbconvert", marker = "extra == 'dev'" },
+    { name = "nbformat", marker = "extra == 'dev'" },
     { name = "numpy" },
     { name = "onnxruntime", marker = "extra == 'extra'" },
     { name = "optimum", extras = ["onnxruntime"], marker = "extra == 'extra'" },
