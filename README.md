@@ -32,7 +32,7 @@ make serve            # API sur http://localhost:8000 (docs : /docs)
 make app              # démo Streamlit sur http://localhost:8501 (dans un 2e terminal)
 ```
 
-`make train-bert` (DistilBERT : 811.8 s sur GPU Apple pour les 3 seeds) <!-- source: reports/comparison.md#test-results (Entraînement) --> est optionnel : sans lui, l'API sert les trois autres modèles et signale DistilBERT en Mode dégradé. Les rapports de `reports/` sont versionnés : l'onglet de comparaison fonctionne dès le clone. `make evaluate` les régénère (Test, une seule fois, voir plus bas) et `make help` liste toutes les cibles.
+`make train-bert` (DistilBERT : 811.8 s sur GPU Apple pour les 3 seeds) <!-- source: reports/comparison.md#test-results (Entraînement) --> est optionnel : sans lui, l'API sert les trois autres modèles et signale DistilBERT en Mode dégradé. Les rapports de `reports/` sont versionnés : l'onglet de comparaison fonctionne dès le clone. `make evaluate` les régénère (sans aucun réglage sur le Test, voir plus bas) et `make help` liste toutes les cibles.
 
 **Docker, en une commande :**
 
@@ -137,7 +137,7 @@ Chaque modèle a été réglé sur la Val (seuils, hyperparamètres, arrêt anti
 - M0 `naive` ne fait aucune recherche d'hyperparamètres : son écart Val − Test de -0.023 (il est meilleur sur le Test) donne l'ordre de grandeur du bruit d'échantillonnage entre Val et Test : |écart M0| = 0.023.
 - M1 `tfidf_linear` : écart +0.020, du même ordre que ce bruit.
 - M3 `minilm_linear` (+0.038) et surtout M2 `distilbert` (+0.055) le dépassent. Le meilleur micro-F1 Val (M3, 0.654) n'est pas le meilleur sur le Test (M1, 0.621).
-- Le rapport le signale explicitement : l'ordre des écarts **ne suit pas** l'ordre du nombre de configurations comparées sur la Val (1 pour M0, 4 pour M3, 10 pour M1, 46 pour M2). Le nombre de choix faits sur la Val n'explique donc pas seul ces écarts. Un seul tirage Val/Test donne un ordre de grandeur, pas un test.
+- Le rapport le signale explicitement : l'ordre des écarts **ne suit pas** l'ordre du nombre de configurations comparées sur la Val (1 pour M0, 3 pour M2, 4 pour M3, 10 pour M1). M2 (3 configurations × 3 seeds) choisit en plus, sur la Val, l'epoch par arrêt anticipé et la meilleure seed : son décompte sous-estime ses choix, mais le constat tient même sans M2, puisque M1 compare plus de configurations que M3 avec un écart plus petit. Le nombre de choix faits sur la Val n'explique donc pas seul ces écarts. Un seul tirage Val/Test donne un ordre de grandeur, pas un test.
 
 ## Recommandation de mise en production
 
@@ -145,7 +145,7 @@ Chaque modèle a été réglé sur la Val (seuils, hyperparamètres, arrêt anti
 
 - **Qualité** : statistiquement à égalité. Les IC95 du micro-F1 se recouvrent ([0.589, 0.644] pour minilm_linear, [0.590, 0.655] pour tfidf_linear). **tfidf_linear est légèrement devant en micro-F1** (0.621 contre 0.616, écart 0.005) et en macro-F1 (0.613 contre 0.601) : on le dit, mais cet écart n'est pas significatif.
 - **Classement** (ce que voit l'utilisateur) : P@1 0.698 contre 0.662, R@3 0.807 contre 0.725, à l'avantage de minilm_linear. Le premier tag suggéré est plus souvent juste, et les 3 premiers couvrent davantage les vrais tags.
-- **Latence** : minilm_linear est ×7.7 plus rapide en p50 sur 1 titre (5.55 ms contre 42.5 ms, sur CPU).
+- **Latence** : minilm_linear est ×7.7 plus rapide en p50 sur 1 titre (5.55 ms contre 42.5 ms, sur CPU). Réserve, à confirmer : cette latence de tfidf_linear n'est pas expliquée ; une hypothèse non mesurée est le coût de parallélisation de `n_jobs: -1` (`configs/config.yaml`) autour du classifieur retenu (`linear_svc_calibrated`, model card), payé à chaque appel. Le départage repose d'abord sur le classement ; la latence ne vient qu'ensuite.
 - **Taille** : minilm_linear est ×2.2 plus volumineux (91.9 Mo contre 41.5 Mo), dont 91.8 Mo pour l'encodeur pré-entraîné embarqué. C'est le compromis assumé.
 - **Coût** (qualitatif) : les deux tournent sur CPU, sans GPU, dans la même image Docker. minilm_linear dépend d'un encodeur pré-entraîné à embarquer et à suivre ; tfidf_linear n'a besoin que de scikit-learn et s'entraîne en 9.7 s sur CPU, ce qui en fait un bon repli. DistilBERT coûte le plus cher (269 Mo, 811.8 s d'entraînement sur GPU Apple pour les 3 seeds, 108 ms pour un batch de 32 sur CPU) pour un micro-F1 Test plus bas. <!-- source: reports/comparison.md#test-results -->
 
@@ -171,12 +171,12 @@ Contrôle : micro-F1 recalculés depuis les modèles sauvegardés identiques aux
 
 **Décisions humaines clés**
 
-- **Le Test est évalué une seule fois, sans aucun réglage ensuite.** Les 4 rapports de Test ont été produits par une évaluation finale unique (62f1453). Une seconde passe de `make evaluate` (6a9eef1), nécessaire après avoir embarqué l'encodeur MiniLM dans l'artefact, a redonné exactement les mêmes métriques de qualité (seules la taille et les latences ont changé). L'analyse d'erreurs (T16) relit les mêmes prédictions sans rien modifier, et vérifie que les micro-F1 recalculés sont identiques aux rapports pour les 4 modèles.
-- **Un budget de 2 expériences DistilBERT** au-delà de la configuration initiale, soit 3 configurations au total ([issue #8](https://github.com/EnzoAUGIE/stacktagger/issues/8)).
+- **Test : métriques de qualité figées dès la première évaluation, aucun réglage ensuite.** Les 4 rapports de Test viennent d'une évaluation finale (62f1453). Une seconde passe de `make evaluate` (6a9eef1), nécessaire après avoir embarqué l'encodeur MiniLM dans l'artefact, a redonné exactement les mêmes métriques de qualité ; seules ont changé les latences des 4 modèles, la taille de minilm_linear (encodeur désormais compris), son temps d'entraînement (tête seule, embeddings en cache) et les métadonnées (date, commit, run MLflow). L'analyse d'erreurs (T16) relit les mêmes prédictions sans rien modifier, et vérifie que les micro-F1 recalculés sont identiques aux rapports pour les 4 modèles.
+- **Décision : s'en tenir à 2 expériences DistilBERT au-delà de la configuration initiale** (3 configurations, résultats dans l'[issue #8](https://github.com/EnzoAUGIE/stacktagger/issues/8)).
 - **Le critère de choix entre ces configurations, fixé à l'avance** : la moyenne du micro-F1 Val sur 3 seeds, pas la meilleure seed. La configuration retenue (25 epochs, patience 3) a la meilleure moyenne (0.6406), alors que la meilleure seed isolée (0.6500) appartient à une autre configuration. <!-- source: reports/distilbert_experiments.json#configs -->
 - **Le critère de mise en production** de l'[ADR 0005](docs/adr/0005-critere-de-recommandation-de-mise-en-prod.md) : Test seul, égalité statistique départagée par le classement puis la latence.
 
-**Bugs réels attrapés en route** (par les tests, la revue ou une exécution réelle), chacun corrigé avec le test qui l'aurait détecté :
+**Bugs réels attrapés en route** (par les tests, la revue ou une exécution réelle), chacun corrigé, avec un test qui l'aurait détecté ou, pour 306cdfb, un test rendu fiable :
 
 | Bug | Preuve |
 |---|---|
@@ -186,7 +186,7 @@ Contrôle : micro-F1 recalculés depuis les modèles sauvegardés identiques aux
 | Test de l'index de similarité instable entre ARM et x86 : les scores rechargés étaient comparés à l'égalité stricte, alors qu'ils diffèrent de quelques ulps selon la bibliothèque BLAS. Comparaison avec une tolérance. | 306cdfb |
 | Logs uvicorn : lignes texte et access log en double avec l'événement JSON `request`. Après un premier correctif, le doublon revenait parce que le lifespan rétablissait la propagation de `uvicorn.access` ; il n'apparaissait qu'avec un vrai serveur uvicorn, et le test ajouté en démarre un. | 1598a81 puis c33eedd |
 | Démo : une `API_URL` mal formée (sans schéma, ou `http://`) affichait une trace Python au lieu d'un message. Toute erreur `requests` devient une erreur lisible. | 1165150 |
-| Job CI `regression` cassé : `pytest -m regression` collectait tous les fichiers de test, dont les tests Streamlit, alors que ce job n'installe pas l'extra `app`. Le job ne vise plus que le test de non-régression de M1. | 3772c82 |
+| Job CI `regression` cassé : `pytest -m regression` collectait tous les fichiers de test, dont les tests Streamlit, alors que ce job n'installe pas l'extra `app`. Le job ne vise plus que le test de non-régression de M1 ; un test analyse désormais sa commande pytest et vérifie qu'elle ne collecte aucun test Streamlit. | 3772c82 puis cba99b8 |
 
 ## Limites connues
 
@@ -213,6 +213,8 @@ Les points non bloquants relevés en revue sont suivis dans l'[issue #25](https:
   - **boucle de feedback** : les tags corrigés par l'utilisateur alimentent le réentraînement ;
   - **ONNX / INT8** pour réduire latence et taille (DistilBERT et encodeur MiniLM) ;
   - **plus de tags** que le Top-30 et **le corps des questions** en entrée ;
+  - **déploiement géré** (Cloud Run ou Kubernetes) de l'image Docker de l'API ;
+  - **A/B test** de `minilm_linear` contre `tfidf_linear` sur le taux d'acceptation des tags suggérés ;
   - un bootstrap apparié pour comparer les modèles, et des données plus récentes que 2009.
 
 ## Structure du dépôt
