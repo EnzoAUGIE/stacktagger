@@ -210,10 +210,15 @@ class NaiveModel:
 
     def fit(self, X_train, Y_train, X_val, Y_val) -> "NaiveModel":
         if self.context is None:
-            raise ValueError("NaiveModel.fit requires a ModelContext; build the model with create_model")
+            raise ValueError(
+                "NaiveModel.fit requires a ModelContext; build the model with create_model"
+            )
         ...  # train on Train, score Val
         self.thresholds = metrics.optimize_thresholds(
-            Y_val, scores_val, np.asarray(self.context.threshold_grid), self.context.default_threshold
+            Y_val,
+            scores_val,
+            np.asarray(self.context.threshold_grid),
+            self.context.default_threshold,
         )
         return self
 ```
