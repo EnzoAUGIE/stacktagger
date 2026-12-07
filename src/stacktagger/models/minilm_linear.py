@@ -14,12 +14,19 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import joblib
 import numpy as np
 import pandas as pd
+from sklearn.multiclass import OneVsRestClassifier
 
+from stacktagger.models.base import load_labels_and_thresholds, save_labels_and_thresholds
 from stacktagger.models.context import ModelContext
+from stacktagger.models.tfidf_linear import search_linear_head
 
 logger = logging.getLogger(__name__)
+
+HEAD_FILE = "head.joblib"
+MINILM_FILE = "minilm.json"
 
 Encode = Callable[[list[str]], np.ndarray]
 
@@ -94,26 +101,96 @@ class MiniLMLinearModel:
         self.context = context
         self.thresholds: np.ndarray | None = None
         self.device: str | None = None  # None: sentence-transformers picks the device
+        self.head: OneVsRestClassifier | None = None
+        self.best_: dict[str, Any] = {}
+        self.search_results_: list[dict[str, Any]] = []
         self._encoder: Any = None
 
     def fit(
         self, X_train: list[str], Y_train: np.ndarray, X_val: list[str], Y_val: np.ndarray
     ) -> MiniLMLinearModel:
-        """Embed Train and Val through the dataset embeddings cache."""
+        """Embed Train and Val through the dataset cache, then search the head's C on Val."""
         if self.context is None:
             raise ValueError(
                 "MiniLMLinearModel.fit requires a ModelContext; build the model with "
                 "registry.create_model or pass context=ModelContext.from_config(cfg)"
             )
         ctx = self.context
-        build_embeddings_cache(
-            load_dataset_titles(ctx.dataset_path),
+        titles = load_dataset_titles(ctx.dataset_path)
+        cache = build_embeddings_cache(
+            titles,
             self._encode,
             ctx.embeddings_path,
             encoder=self.params["encoder"],
             normalize=self.params["normalize_embeddings"],
         )
+        # A duplicated title has a single embedding, so keeping any of its rows is safe.
+        row_of = {title: row for row, title in enumerate(titles)}
+        found = search_linear_head(
+            self._embed_from_cache(X_train, row_of, cache),
+            np.asarray(Y_train),
+            self._embed_from_cache(X_val, row_of, cache),
+            np.asarray(Y_val),
+            [("logreg", C) for C in self.params["search"]["C"]],
+            self.params,
+            np.asarray(ctx.threshold_grid),
+            ctx.default_threshold,
+            random_state=self.seed,
+        )
+        self.head, self.thresholds = found.estimator, found.thresholds
+        self.best_, self.search_results_ = found.best, found.results
         return self
+
+    def _embed_from_cache(
+        self, texts: list[str], row_of: dict[str, int], cache: np.ndarray
+    ) -> np.ndarray:
+        """Cached embeddings of ``texts``; titles absent from the cache are encoded live."""
+        embeddings = np.empty((len(texts), cache.shape[1]), dtype=cache.dtype)
+        missing = []
+        for i, text in enumerate(texts):
+            row = row_of.get(text)
+            if row is None:
+                missing.append(i)
+            else:
+                embeddings[i] = cache[row]
+        if missing:
+            logger.info("Encoding %d titles absent from the embeddings cache", len(missing))
+            embeddings[missing] = self._encode([texts[i] for i in missing])
+        return embeddings
+
+    def predict_proba(self, texts: list[str]) -> np.ndarray:
+        """Per-tag probabilities from live (uncached) embeddings, ``(len(texts), n_labels)``."""
+        if self.head is None:
+            raise ValueError("MiniLMLinearModel must be fitted or loaded before predicting")
+        if len(texts) == 0:
+            return np.zeros((0, len(self.labels)))
+        return np.asarray(self.head.predict_proba(self._encode(list(texts))), dtype=float)
+
+    def save(self, path: Path) -> None:
+        """Write ``head.joblib``, ``labels_thresholds.json`` and ``minilm.json``."""
+        if self.head is None or self.thresholds is None:
+            raise ValueError("MiniLMLinearModel must be fitted before being saved")
+        save_labels_and_thresholds(path, self.labels, self.thresholds)
+        joblib.dump(self.head, path / HEAD_FILE)
+        payload = {
+            "params": self.params,
+            "seed": self.seed,
+            "best": self.best_,
+            "results": self.search_results_,
+        }
+        (path / MINILM_FILE).write_text(json.dumps(payload, indent=2), encoding="utf-8")
+
+    @classmethod
+    def load(cls, path: Path) -> MiniLMLinearModel:
+        """Rebuild a fitted model from ``path`` without context; the encoder loads on CPU."""
+        labels, thresholds = load_labels_and_thresholds(path)
+        payload = json.loads((path / MINILM_FILE).read_text(encoding="utf-8"))
+        model = cls(labels, payload["params"], payload["seed"])
+        model.head = joblib.load(path / HEAD_FILE)
+        model.thresholds = thresholds
+        model.best_, model.search_results_ = payload["best"], payload["results"]
+        model.device = "cpu"
+        return model
 
     def _encode(self, texts: list[str]) -> np.ndarray:
         """Encode ``texts`` with the sentence-transformers encoder, loaded on first use."""
