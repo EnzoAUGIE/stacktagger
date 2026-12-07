@@ -898,9 +898,8 @@ def _section_significance(sources: ReportSources) -> list[str]:
             "",
         ]
     lines.append(
-        "Un recouvrement d'IC95 n'est pas un test statistique : un bootstrap apparié (mêmes "
-        "questions rééchantillonnées pour les deux modèles) serait plus juste (amélioration "
-        "notée dans l'issue #25)."
+        "Un recouvrement d'IC95 n'est pas un test statistique (piste d'amélioration : "
+        "bootstrap apparié, qui rééchantillonne les mêmes questions pour les deux modèles)."
     )
     return lines
 

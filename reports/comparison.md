@@ -81,7 +81,7 @@ Recouvrement des IC95 bootstrap du micro-F1 Test (oui = les intervalles se recou
 
 Les IC95 de M3 minilm_linear et de M1 tfidf_linear se recouvrent.
 
-Un recouvrement d'IC95 n'est pas un test statistique : un bootstrap apparié (mêmes questions rééchantillonnées pour les deux modèles) serait plus juste (amélioration notée dans l'issue #25).
+Un recouvrement d'IC95 n'est pas un test statistique (piste d'amélioration : bootstrap apparié, qui rééchantillonne les mêmes questions pour les deux modèles).
 
 ## 5. F1 par tag
 

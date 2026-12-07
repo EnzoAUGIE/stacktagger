@@ -167,6 +167,15 @@ def test_recommendation_without_a_test_report_is_explained(sources, figures, rep
     assert "rapport de Test" in _block(markdown, "recommendation")
 
 
+def test_significance_suggests_a_paired_bootstrap_without_citing_an_issue(
+    sources, figures, report_path
+):
+    markdown = _render(sources, figures, report_path)
+    section = markdown[markdown.index("## 4. Significativité") : markdown.index("## 5. F1 par tag")]
+    assert "piste d'amélioration : bootstrap apparié" in section
+    assert not re.search(r"#\d+", section)
+
+
 def test_distilbert_section_shows_experiments_with_the_mean_criterion(
     sources, figures, report_path
 ):
