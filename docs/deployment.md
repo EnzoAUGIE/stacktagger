@@ -78,10 +78,17 @@ Le contexte de build est filtré par `.dockerignore` en **liste blanche** : seul
 
 ### Tailles et temps de démarrage
 
+Mesures du 7 décembre 2026 sur MacBook Air M2 (16 Go, images arm64), Docker Engine 29.10.1, Docker Compose v5.8.1, avec les vrais `models/` montés (4 modèles et index de similarité chargés, `/health` à `"ok"`).
+
 | Image | Taille (`docker image ls`, arm64 M2) | Temps jusqu'à `healthy` |
 |---|---|---|
-| `stacktagger-api:local` | TODO (mesuré par le testeur) | TODO (mesuré par le testeur) |
-| `stacktagger-app:local` | TODO (mesuré par le testeur) | TODO (mesuré par le testeur) |
+| `stacktagger-api:local` | 2,68 GB sur disque (569 MB de contenu compressé) | 5,1 s après le démarrage du conteneur (2 mesures sur 2), dont 3,3 à 3,7 s jusqu'à `Application startup complete.` |
+| `stacktagger-app:local` | 838 MB sur disque (185 MB de contenu compressé) | 5,1 s après son propre démarrage, soit 10,7 s après le démarrage de l'API (2 mesures sur 2) |
+
+- **Taille** : colonnes `DISK USAGE` et `CONTENT SIZE` de `docker images` ; `docker image ls --format '{{.Size}}'` affiche la première (2.68GB et 838MB).
+- **Temps jusqu'à `healthy`** : écart entre `State.StartedAt` et la première sonde réussie de `State.Health.Log` (`docker inspect`). Dans les deux mesures, la première sonde a eu lieu 5,1 s après le démarrage et a réussi : le temps mesuré est donc borné par l'horaire de cette sonde, pas par le chargement des modèles. Le chargement réel des modèles se lit dans les logs de l'API. Ces mesures sont faites avec les fichiers des modèles déjà dans le cache disque de l'hôte : un premier démarrage après redémarrage de la machine peut être plus lent.
+- **Temps de build** : `docker compose build` des deux images a pris 7 s avec le cache de build déjà rempli (toutes les étapes `CACHED`). Un build à froid (`--no-cache`, avec téléchargement de torch CPU) n'a pas été mesuré.
+- **Arrêt** : `docker compose stop` a pris 0,9 s. Codes de sortie : 143 pour `api` (voir ci-dessous), 0 pour `app`.
 
 ## Choix de torch CPU
 
