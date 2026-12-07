@@ -22,6 +22,7 @@ import json
 import logging
 import math
 import os
+import posixpath
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -511,10 +512,16 @@ def _recommendation_facts(sources: ReportSources) -> RecommendationFacts | None:
 
 # --- markdown rendering --------------------------------------------------------------------
 
-MARKERS = ("test-results", "val-test", "recommendation")  # <!-- BEGIN:x --> ... <!-- END:x -->
+MARKERS = (
+    "test-results",
+    "val-test",
+    "recommendation",
+    "error-analysis",
+)  # <!-- BEGIN:x --> ... <!-- END:x -->
 MISSING = "—"
 SCORE_DECIMALS = 3  # scores are shown with 3 decimals (same rule as the demo)
 ISSUE_URL = "https://github.com/EnzoAUGIE/stacktagger/issues/{number}"
+ERROR_NOTEBOOK = "notebooks/02_error_analysis.ipynb"  # writes paths.error_analysis (T16)
 ADR_RECOMMENDATION = "0005"  # ADR recording the recommendation criterion (docs/adr/)
 
 # (header, path in the Test report, higher is better, format); bold = best of the column
@@ -1242,6 +1249,44 @@ def _section_similarity(sources: ReportSources) -> list[str]:
     ]
 
 
+def _from_report(target: str, sources: ReportSources) -> str:
+    """Link target of a root-relative ``target`` as seen from ``comparison.md``."""
+    report_dir = posixpath.dirname(sources.config_facts["paths"]["comparison_report"])
+    return posixpath.relpath(target, report_dir or ".")
+
+
+def _section_error_analysis(sources: ReportSources) -> list[str]:
+    lines = ["## 11. Analyse d'erreurs", ""]
+    notebook = f"[`{ERROR_NOTEBOOK}`]({_from_report(ERROR_NOTEBOOK, sources)})"
+    data = sources.error_analysis
+    if data is None:
+        return [
+            *lines,
+            f"Analyse d'erreurs indisponible : `{sources.config_facts['paths']['error_analysis']}` "
+            f"absent (lancez `make error-analysis`, notebook {notebook}).",
+        ]
+    match = data.get("metrics_match") or {}
+    checked = [name for name, ok in match.items() if ok]
+    body = [f"- {insight['text']}" for insight in data.get("insights") or []]
+    if match:
+        body += [
+            "",
+            f"Contrôle : micro-F1 recalculés depuis les modèles sauvegardés identiques aux "
+            f"rapports de Test pour {len(checked)} modèles sur {len(match)} "
+            f"({data.get('n_questions')} questions, lecture seule, aucun réglage).",
+        ]
+    figures = [
+        f"![{posixpath.basename(f)}]({_from_report(f, sources)})" for f in data.get("figures") or []
+    ]
+    tail = [
+        "",
+        f"Enseignements rédigés par le code du notebook {notebook} (`make error-analysis`).",
+    ]
+    if figures:
+        tail += ["", *figures]
+    return [*lines, *_block("error-analysis", body), *tail]
+
+
 def _section_measures(sources: ReportSources) -> list[str]:
     latency = sources.config_facts["latency"]
     devices = sorted({str(_get(d, "ops", "latency_device")) for d in sources.test.values()})
@@ -1282,6 +1327,7 @@ def render_markdown(sources: ReportSources, figures: dict[str, Path], report_pat
         _section_recommendation(sources),
         _section_distilbert(sources, figures, report_path),
         _section_similarity(sources),
+        _section_error_analysis(sources),
         _section_measures(sources),
     ]
     return "\n\n".join("\n".join(lines) for lines in sections) + "\n"

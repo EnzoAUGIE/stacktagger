@@ -24,6 +24,7 @@ SECTION_TITLES = [
     "## 8. Recommandation",
     "## 9. DistilBERT : entraînement",
     "## 10. Recherche de questions similaires",
+    "## 11. Analyse d'erreurs",
     "## 12. Précisions de mesure",
 ]
 
@@ -210,3 +211,20 @@ def test_figure_links_are_relative_to_the_report(sources, figures, report_path):
     assert "](figures/comparison_f1_bars.png)" in markdown
     assert "](figures/distilbert_training_curves.png)" in markdown
     assert str(report_path.parent) not in markdown
+
+
+def test_error_analysis_block_lists_the_insights(sources, figures, report_path):
+    markdown = _render(sources, figures, report_path)
+    block = _block(markdown, "error-analysis")
+    for text in ("Premier enseignement factice.", "Troisième enseignement factice."):
+        assert f"- {text}" in block
+    section = markdown.split("## 11.")[1].split("## 12.")[0]
+    assert "](figures/error_confusions.png)" not in block
+    assert "02_error_analysis.ipynb" in section
+
+
+def test_error_analysis_section_without_its_json(sources, figures, report_path):
+    markdown = _render(dataclasses.replace(sources, error_analysis=None), figures, report_path)
+    assert "<!-- BEGIN:error-analysis -->" not in markdown
+    section = markdown.split("## 11.")[1].split("## 12.")[0]
+    assert "make error-analysis" in section

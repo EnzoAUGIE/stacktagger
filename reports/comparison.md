@@ -10,7 +10,7 @@ Sources :
 - `reports/metrics/tfidf_linear.json` (Test) : généré le 2026-12-07T13:36:51Z, commit `0145e9b`
 - `reports/val_metrics.json` : généré le 2026-12-07T16:00:14Z
 - `reports/similarity.json` : généré le 2026-12-07T13:36:42Z
-- `reports/error_analysis.json` : absent
+- `reports/error_analysis.json` : généré le 2026-12-07T17:29:26Z
 - `reports/distilbert_experiments.json` : généré le 2026-12-07T17:24:19Z
 - `models/distilbert/history.json` (local, gitignoré) : présent
 - `data/processed/` (local, gitignoré) : présent
@@ -171,6 +171,25 @@ Configurations essayées (micro-F1 Val sur 3 seeds), tirées de l'[issue #8](htt
 ## 10. Recherche de questions similaires
 
 Index de 4609 titres encodés par `sentence-transformers/all-MiniLM-L6-v2`. Sur les 539 questions du test, tag-overlap@5 = **0.596** (part des 5 voisins qui partagent au moins un tag avec la question) ; latence par requête p50 4.63 ms, p95 5.72 ms.
+
+## 11. Analyse d'erreurs
+
+<!-- BEGIN:error-analysis -->
+- Prédictions vides : naive ne propose aucun tag pour 48.1 % des questions du Test, distilbert pour 11.5 %. Toutes les questions du Test portent au moins un tag du Top-30 : chaque prédiction vide est donc un oubli. Sur ces questions, prendre le 1er tag du classement donnerait un tag juste dans 21.0 % des cas pour distilbert (15.1 % pour naive).
+- minilm_linear et distilbert prédisent des ensembles de tags différents pour 358 questions sur 539. Ensemble exact : les deux justes sur 109, seulement minilm_linear sur 55, seulement distilbert sur 106, aucun des deux sur 269 (exactitude de l'ensemble : 30.4 % pour minilm_linear, 39.9 % pour distilbert).
+- Confusion corrélée la plus fréquente : minilm_linear prend « php » pour « sql » sur 6 questions (8.5 % du support de « php »). Sur l'ensemble des groupes corrélés, ces confusions concernent 30 cas pour minilm_linear et 12 pour naive.
+- Dans le Top-30, la corrélation de Spearman entre la fréquence d'un tag dans le Train et son F1 Test vaut au plus 0.21 en valeur absolue (minilm_linear) ; elle est comprise entre 0.03 et 0.06 pour les autres modèles.
+- Les n-grammes de caractères représentent en moyenne 51.7 % des 20 features de plus fort poids de tfidf_linear par tag (exemples : c# → 'c:c#', .net → 'c: .n', asp.net → 'c:asp').
+
+Contrôle : micro-F1 recalculés depuis les modèles sauvegardés identiques aux rapports de Test pour 4 modèles sur 4 (539 questions, lecture seule, aucun réglage).
+<!-- END:error-analysis -->
+
+Enseignements rédigés par le code du notebook [`notebooks/02_error_analysis.ipynb`](../notebooks/02_error_analysis.ipynb) (`make error-analysis`).
+
+![error_confusions.png](figures/error_confusions.png)
+![error_per_tag_f1_vs_frequency.png](figures/error_per_tag_f1_vs_frequency.png)
+![error_divergence_minilm_distilbert.png](figures/error_divergence_minilm_distilbert.png)
+![error_empty_predictions.png](figures/error_empty_predictions.png)
 
 ## 12. Précisions de mesure
 
