@@ -1,7 +1,8 @@
 """Pydantic v2 request / response schemas of the API (PRD §8).
 
-The title bounds and the default number of suggested tags are part of the API contract, not
-hyperparameters, hence constants here.
+The title bounds, the default number of suggested tags and ``MAX_RESULTS`` (upper bound of
+``top_k`` and ``k``, beyond which the request is rejected with 422) are part of the API
+contract, not hyperparameters, hence constants here.
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ from pydantic import BaseModel, Field, StringConstraints
 TITLE_MIN_LENGTH = 3
 TITLE_MAX_LENGTH = 300
 DEFAULT_TOP_K = 5
+MAX_RESULTS = 50
 
 Title = Annotated[
     str,
@@ -20,7 +22,7 @@ Title = Annotated[
         strip_whitespace=True, min_length=TITLE_MIN_LENGTH, max_length=TITLE_MAX_LENGTH
     ),
 ]
-TopK = Annotated[int, Field(ge=1, description="Number of tags of the Suggestion.")]
+TopK = Annotated[int, Field(ge=1, le=MAX_RESULTS, description="Number of tags of the Suggestion.")]
 
 
 class PredictRequest(BaseModel):
@@ -39,7 +41,10 @@ class CompareRequest(BaseModel):
 class SimilarRequest(BaseModel):
     title: Title
     k: int | None = Field(
-        default=None, ge=1, description="Number of similar questions; search.k when omitted."
+        default=None,
+        ge=1,
+        le=MAX_RESULTS,
+        description="Number of similar questions; search.k when omitted.",
     )
 
 

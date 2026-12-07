@@ -76,8 +76,20 @@ def test_non_positive_k_is_422_on_similar(client, k):
     assert client.post("/similar", json={"title": TITLE, "k": k}).status_code == 422
 
 
+def test_top_k_and_k_up_to_50_are_accepted(client):
+    assert client.post("/predict", json={"title": TITLE, "top_k": 50}).status_code == 200
+    assert client.post("/predict/compare", json={"title": TITLE, "top_k": 50}).status_code == 200
+    assert client.post("/similar", json={"title": TITLE, "k": 50}).status_code == 200
+
+
+def test_top_k_and_k_above_50_are_422(client):
+    assert client.post("/predict", json={"title": TITLE, "top_k": 51}).status_code == 422
+    assert client.post("/predict/compare", json={"title": TITLE, "top_k": 51}).status_code == 422
+    assert client.post("/similar", json={"title": TITLE, "k": 51}).status_code == 422
+
+
 def test_k_larger_than_the_index_returns_every_indexed_question_once(client):
-    response = client.post("/similar", json={"title": "django list", "k": 10_000})
+    response = client.post("/similar", json={"title": "django list", "k": 50})
     assert response.status_code == 200
     post_ids = [r["post_id"] for r in response.json()["results"]]
     assert sorted(post_ids) == [10, 20, 30, 40]
