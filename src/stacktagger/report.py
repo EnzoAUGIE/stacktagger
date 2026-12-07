@@ -20,6 +20,7 @@ import itertools
 import json
 import logging
 import math
+import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -259,6 +260,15 @@ def _config_facts(cfg: Config) -> dict[str, Any]:
     latency = cfg.evaluation.latency
     return {
         "distilbert": dict(cfg.models.get(CURVES_MODEL, {})),
+        "search": {
+            name: {
+                key: len(values)
+                for key, values in params["search"].items()
+                if isinstance(values, list)
+            }
+            for name, params in cfg.models.items()
+            if isinstance(params.get("search"), dict)
+        },
         "latency": {
             "n_warmup": latency.n_warmup,
             "n_runs": latency.n_runs,
@@ -495,3 +505,780 @@ def _recommendation_facts(sources: ReportSources) -> RecommendationFacts | None:
         larger=larger,
         size_ratio=_ratio(size, larger),
     )
+
+
+# --- markdown rendering --------------------------------------------------------------------
+
+MARKERS = ("test-results", "val-test", "recommendation")  # <!-- BEGIN:x --> ... <!-- END:x -->
+MISSING = "—"
+ISSUE_URL = "https://github.com/EnzoAUGIE/stacktagger/issues/{number}"
+EXPERIMENTS_ISSUE = 8  # GitHub issue holding the DistilBERT experiments table
+ADR_RECOMMENDATION = "0005"  # ADR recording the recommendation criterion (docs/adr/)
+
+# (header, path in the Test report, higher is better, format); bold = best of the column
+RESULT_COLUMNS: tuple[tuple[str, tuple[str, ...], bool, str], ...] = (
+    ("macro-F1", ("classification", "macro_f1"), True, ".3f"),
+    ("samples-F1", ("classification", "samples_f1"), True, ".3f"),
+    ("Hamming", ("classification", "hamming_loss"), False, ".3f"),
+    ("P@1", ("ranking", "precision_at_1"), True, ".3f"),
+    ("P@3", ("ranking", "precision_at_3"), True, ".3f"),
+    ("R@3", ("ranking", "recall_at_3"), True, ".3f"),
+    ("LRAP", ("ranking", "lrap"), True, ".3f"),
+)
+# (label, path, higher is better, format) of the recommendation table
+RECOMMENDATION_ROWS: tuple[tuple[str, tuple[str, ...], bool, str], ...] = (
+    ("micro-F1", MICRO_F1, True, ".3f"),
+    ("macro-F1", ("classification", "macro_f1"), True, ".3f"),
+    ("P@1", ("ranking", "precision_at_1"), True, ".3f"),
+    ("P@3", ("ranking", "precision_at_3"), True, ".3f"),
+    ("R@3", ("ranking", "recall_at_3"), True, ".3f"),
+    ("LRAP", ("ranking", "lrap"), True, ".3f"),
+    ("Latence p50 1 titre (ms)", LATENCY_SINGLE_P50, False, ".3g"),
+    ("Taille (Mo)", MODEL_SIZE, False, ".3g"),
+    ("Entraînement (s)", ("ops", "train_time_s"), False, ".1f"),
+)
+RANKING_LABELS = {"precision_at_1": "P@1", "recall_at_3": f"R@{RANKING_K}"}
+
+
+def _fmt(value: Any, spec: str = ".3f") -> str:
+    if value is None or (isinstance(value, float) and math.isnan(value)):
+        return MISSING
+    return format(value, spec)
+
+
+def _label(name: str, sources: ReportSources | None = None) -> str:
+    label = f"{MODEL_IDS[name]} {name}" if name in MODEL_IDS else name
+    if sources is not None and name == sources.recommended:
+        label += " (recommandé)"
+    elif sources is not None and name == sources.fallback:
+        label += " (repli)"
+    return label
+
+
+def _join(items: list[str]) -> str:
+    if len(items) <= 1:
+        return "".join(items)
+    return ", ".join(items[:-1]) + " et " + items[-1]
+
+
+def _table(header: list[str], rows: list[list[str]]) -> list[str]:
+    return [
+        "| " + " | ".join(header) + " |",
+        "|" + "|".join("---" for _ in header) + "|",
+        *("| " + " | ".join(row) + " |" for row in rows),
+    ]
+
+
+def _block(marker: str, lines: list[str]) -> list[str]:
+    return [f"<!-- BEGIN:{marker} -->", *lines, f"<!-- END:{marker} -->"]
+
+
+def _link(path: Path, report_path: Path, text: str) -> str:
+    target = Path(os.path.relpath(path, report_path.parent)).as_posix()
+    return f"![{text}]({target})"
+
+
+def _ordered_by_micro(sources: ReportSources) -> list[str]:
+    return sorted(
+        sources.test,
+        key=lambda n: (
+            _get(sources.test[n], *MICRO_F1) is None,
+            -(_get(sources.test[n], *MICRO_F1) or 0),
+            n,
+        ),
+    )
+
+
+def _header(sources: ReportSources) -> list[str]:
+    paths = sources.config_facts["paths"]
+    lines = [
+        "# Rapport comparatif des modèles",
+        "",
+        "> Généré par `make report` (`python -m stacktagger.report`) à partir des seuls JSON "
+        "produits par le code. Ne pas éditer à la main : chaque chiffre et chaque comparaison "
+        "sont recalculés à chaque génération.",
+        "",
+        "Sources :",
+        "",
+    ]
+    for name, data in sources.test.items():
+        lines.append(
+            f"- `{paths['metrics_dir']}/{name}.json` (Test) : généré le "
+            f"{data.get('generated_at') or MISSING}, commit `{data.get('git_commit') or MISSING}`"
+        )
+    optional = (
+        (paths["val_metrics"], sources.val_meta),
+        (paths["similarity_report"], sources.similarity),
+        (paths["error_analysis"], sources.error_analysis),
+        (paths["distilbert_experiments"], sources.experiments),
+    )
+    for path, data in optional:
+        status = f"généré le {data.get('generated_at') or MISSING}" if data else "absent"
+        lines.append(f"- `{path}` : {status}")
+    history = "présent" if sources.history else "absent"
+    split = "présent" if sources.split_stats else "absent"
+    lines.append(f"- `{sources.config_facts['history']}` (local, gitignoré) : {history}")
+    lines.append(f"- `data/processed/` (local, gitignoré) : {split}")
+    if sources.warnings:
+        lines += ["", *(f"> **Attention :** {w}" for w in sources.warnings)]
+    return lines
+
+
+def _section_split(sources: ReportSources) -> list[str]:
+    lines = ["## 1. Données du split", ""]
+    stats = sources.split_stats
+    if stats is None:
+        return [
+            *lines,
+            "Statistiques du split indisponibles : `data/processed/` absent (lancez `make data`).",
+        ]
+    return [
+        *lines,
+        *_table(
+            ["n_train", "n_val", "n_test", "labels par question (Test)"],
+            [
+                [
+                    str(stats.n_train),
+                    str(stats.n_val),
+                    str(stats.n_test),
+                    _fmt(stats.labels_per_question_test),
+                ]
+            ],
+        ),
+        "",
+        "Un seul split au niveau `post_id`, partagé par tous les modèles.",
+    ]
+
+
+def _cell(sources: ReportSources, name: str, path: tuple[str, ...], higher: bool, spec: str) -> str:
+    text = _fmt(_get(sources.test[name], *path), spec)
+    return f"**{text}**" if text != MISSING and _best_by(sources, path, higher) == name else text
+
+
+def _micro_cell(sources: ReportSources, name: str) -> str:
+    text = _cell(sources, name, MICRO_F1, True, ".3f")
+    ci = _ci(sources.test[name])
+    return text if ci is None else f"{text} [{ci[0]:.3f}, {ci[1]:.3f}]"
+
+
+def _results_rows(sources: ReportSources) -> list[list[str]]:
+    batch = ("ops", "latency_ms", sources.batch_key, "p50")
+    rows = []
+    for name in _ordered_by_micro(sources):
+        data = sources.test[name]
+        p95 = _fmt(_get(data, "ops", "latency_ms", "single", "p95"), ".3g")
+        train = _fmt(_get(data, "ops", "train_time_s"), ".1f")
+        device = _get(data, "ops", "train_device")
+        rows.append(
+            [
+                _label(name, sources),
+                _micro_cell(sources, name),
+                *(
+                    _cell(sources, name, path, higher, spec)
+                    for _, path, higher, spec in RESULT_COLUMNS
+                ),
+                f"{_cell(sources, name, LATENCY_SINGLE_P50, False, '.3g')} / {p95}",
+                _cell(sources, name, batch, False, ".3g"),
+                _cell(sources, name, MODEL_SIZE, False, ".3g"),
+                train if device is None else f"{train} ({device})",
+            ]
+        )
+    return rows
+
+
+def _first(sources: ReportSources, *path: str) -> Any:
+    return next((v for d in sources.test.values() if (v := _get(d, *path)) is not None), None)
+
+
+def _section_results(
+    sources: ReportSources, figures: dict[str, Path], report_path: Path
+) -> list[str]:
+    batch_size = sources.config_facts["latency"]["batch_size"]
+    header = [
+        "Modèle",
+        "micro-F1 [IC95]",
+        *(c[0] for c in RESULT_COLUMNS),
+        "Latence 1 titre p50 / p95 (ms)",
+        f"Latence batch {batch_size} p50 (ms)",
+        "Taille (Mo)",
+        "Entraînement (s, device)",
+    ]
+    hamming = _best_by(sources, ("classification", "hamming_loss"), higher_is_better=False)
+    micro = _best_by(sources, MICRO_F1, higher_is_better=True)
+    body = [
+        *_table(header, _results_rows(sources)),
+        "",
+        f"n = {_first(sources, 'n_samples')} questions de Test ; IC95 bootstrap "
+        f"({_first(sources, 'robustness', 'n_resamples')} tirages) ; latences mesurées sur "
+        f"`{_first(sources, 'ops', 'latency_device')}`. En gras : meilleure valeur de chaque "
+        "colonne (la plus basse pour Hamming, latences et taille). Trié par micro-F1 décroissant.",
+    ]
+    if hamming is not None and hamming != micro:
+        body += [
+            "",
+            f"Le Hamming loss le plus bas est celui de {_label(hamming)}, qui n'a pas le meilleur "
+            f"micro-F1 : sur {len(_first(sources, 'labels') or [])} tags, la plupart des cases "
+            "valent 0, si bien qu'un modèle qui prédit peu de tags obtient un Hamming bas. "
+            "Cette métrique ne départage pas les modèles.",
+        ]
+    lines = ["## 2. Résultats sur le Test", "", *_block("test-results", body)]
+    if "f1_bars" in figures:
+        lines += ["", _link(figures["f1_bars"], report_path, "micro-F1 et macro-F1 Test, IC95")]
+    return lines
+
+
+def _noise_lines(noise: NoiseAssessment, n_models: int) -> list[str]:
+    direction = (
+        "meilleur sur le Test que sur le Val"
+        if noise.baseline_gap < 0
+        else ("moins bon sur le Test que sur le Val" if noise.baseline_gap > 0 else "identique")
+    )
+    lines = [
+        f"{_label(BASELINE_MODEL)} ne fait aucune recherche d'hyperparamètres (seuls ses seuils "
+        f"par tag sont réglés sur Val, comme pour les {n_models} modèles) : son écart de "
+        f"{noise.baseline_gap:+.3f} ({direction}) donne l'ordre de grandeur du bruit "
+        f"d'échantillonnage entre Val et Test, soit |écart M0| = {noise.noise:.3f}.",
+        "",
+    ]
+    for v in noise.verdicts:
+        ratio = "" if v.ratio is None else f", soit {v.ratio:.1f} × |écart M0|"
+        verdict = (
+            "dépasse cette variation" if v.exceeds else "reste du même ordre que cette variation"
+        )
+        lines.append(f"- {_label(v.model)} : écart {v.gap:+.3f}{ratio} : {verdict}.")
+    within = [_label(v.model) for v in noise.verdicts if not v.exceeds]
+    exceeding = [_label(v.model) for v in noise.verdicts if v.exceeds and v.model != noise.largest]
+    parts = []
+    if within:
+        verb = "restent" if len(within) > 1 else "reste"
+        parts.append(f"la baisse de {_join(within)} {verb} du même ordre que cette variation")
+    if noise.largest is not None:
+        who = _join(exceeding) + " et surtout " if exceeding else ""
+        plural = bool(exceeding)
+        subject = ("celles" if plural else "celle") if within else "la baisse"
+        verb = "la dépassent" if plural else "la dépasse"
+        parts.append(f"{subject} de {who}{_label(noise.largest)} {verb}")
+    if parts:
+        sentence = ", alors que ".join(parts)
+        lines += ["", sentence[0].upper() + sentence[1:] + "."]
+    lines += [
+        "",
+        "Règle appliquée : un écart « dépasse » le bruit quand il est strictement supérieur à "
+        "|écart M0|. Un seul tirage Val/Test : c'est un ordre de grandeur, pas un test.",
+    ]
+    return lines
+
+
+def _candidates_detail(sources: ReportSources, name: str) -> str:
+    count = sources.val_candidates[name]
+    search = sources.config_facts["search"].get(name)
+    if search:
+        detail = " × ".join(f"{n} {key}" for key, n in search.items())
+        return f"{_label(name)} : {count} ({detail})"
+    if name == CURVES_MODEL:
+        n_seeds = len(sources.config_facts["distilbert"].get("seeds", []))
+        return (
+            f"{_label(name)} : {count} (epochs évaluées par l'arrêt anticipé sur "
+            f"{n_seeds} seeds, puis choix de la meilleure seed)"
+        )
+    return f"{_label(name)} : {count} (aucune recherche)"
+
+
+def _candidates_lines(sources: ReportSources, gaps: list[Gap]) -> list[str]:
+    follows, by_gap, by_candidates = _order_follows_candidates(gaps, sources.val_candidates)
+    if len(by_gap) < 2:
+        return []
+    details = [_candidates_detail(sources, name) for name in by_candidates]
+    gap_order = " < ".join(_label(n) for n in by_gap)
+    lines = [
+        "",
+        "Configurations comparées sur Val, en plus des seuils par tag : "
+        + " ; ".join(details)
+        + ".",
+    ]
+    if follows:
+        return [
+            *lines,
+            "",
+            f"L'ordre des écarts ({gap_order}) suit le nombre de configurations "
+            "comparées sur Val : c'est cohérent avec une malédiction du gagnant (plus on "
+            "choisit sur Val, plus le score Val du modèle retenu est optimiste).",
+        ]
+    cand_order = " < ".join(_label(n) for n in by_candidates)
+    return [
+        *lines,
+        "",
+        f"**Attention :** l'ordre des écarts ({gap_order}) ne suit pas "
+        f"l'ordre du nombre de configurations comparées sur Val ({cand_order}). Le nombre "
+        "de choix faits sur Val n'explique donc pas seul l'ordre des écarts.",
+    ]
+
+
+def _section_val_test(sources: ReportSources) -> list[str]:
+    title = ["## 3. Val vs Test : malédiction du gagnant", ""]
+    gaps = _val_test_gaps(sources)
+    if not gaps:
+        body = [
+            "Métriques Val indisponibles : `reports/val_metrics.json` absent ou illisible "
+            "(lancez `make val-summary`)."
+        ]
+        return [*title, *_block("val-test", body)]
+    base = next((g.gap for g in gaps if g.model == BASELINE_MODEL), None)
+    rows = []
+    for g in gaps:
+        rows.append(
+            [
+                _label(g.model),
+                _fmt(g.val),
+                _fmt(g.test),
+                f"{g.gap:+.3f}",
+                MISSING if g.relative is None else f"{g.relative:+.3f}",
+            ]
+        )
+        seeds = _get(sources.val.get(g.model), "seeds")
+        if g.seeds_mean_gap is not None:
+            n = len(seeds.get("per_seed") or [])
+            relative = MISSING if base is None else f"{g.seeds_mean_gap - base:+.3f}"
+            rows.append(
+                [
+                    f"{_label(g.model)} (moyenne des {n} seeds ± std)",
+                    f"{seeds['mean']:.3f} ± {_fmt(seeds.get('std'))}",
+                    _fmt(g.test),
+                    f"{g.seeds_mean_gap:+.3f}",
+                    relative,
+                ]
+            )
+    body = [
+        *_table(
+            ["Modèle", "micro-F1 Val", "micro-F1 Test", "écart (Val − Test)", "écart relatif à M0"],
+            rows,
+        ),
+        "",
+        "Écart positif : le modèle est moins bon sur le Test que sur le Val. Écart relatif à "
+        "M0 = écart du modèle − écart de naive. La Val a servi au réglage (seuils, "
+        "hyperparamètres, arrêt anticipé) : elle n'est pas un argument de comparaison.",
+        "",
+    ]
+    noise = _noise_assessment(gaps)
+    if noise is not None:
+        body += _noise_lines(noise, len(sources.test))
+    body += _candidates_lines(sources, gaps)
+    return [*title, *_block("val-test", body)]
+
+
+def _section_significance(sources: ReportSources) -> list[str]:
+    names = _ordered_by_micro(sources)
+    matrix = _overlap_matrix(sources)
+    words = {True: "oui", False: "non", None: MISSING}
+    rows = [
+        [_label(a)] + [MISSING if a == b else words[matrix[(a, b)]] for b in names] for a in names
+    ]
+    lines = [
+        "## 4. Significativité",
+        "",
+        "Recouvrement des IC95 bootstrap du micro-F1 Test (oui = les intervalles se recouvrent) :",
+        "",
+        *_table(["", *(_label(n) for n in names)], rows),
+        "",
+    ]
+    facts = _recommendation_facts(sources)
+    if facts is not None and facts.ci_overlap is not None:
+        verdict = "se recouvrent" if facts.ci_overlap else "ne se recouvrent pas"
+        lines += [
+            f"Les IC95 de {_label(facts.recommended)} et de {_label(facts.fallback)} {verdict}.",
+            "",
+        ]
+    lines.append(
+        "Un recouvrement d'IC95 n'est pas un test statistique : un bootstrap apparié (mêmes "
+        "questions rééchantillonnées pour les deux modèles) serait plus juste (amélioration "
+        "notée dans l'issue #25)."
+    )
+    return lines
+
+
+def _section_per_tag(
+    sources: ReportSources, figures: dict[str, Path], report_path: Path
+) -> list[str]:
+    lines = ["## 5. F1 par tag", ""]
+    if "per_tag" in figures:
+        lines += [_link(figures["per_tag"], report_path, "F1 Test par tag et par modèle"), ""]
+    rows = []
+    for name in _ordered_by_micro(sources):
+        per_tag = _get(sources.test[name], "classification", "per_tag_f1") or {}
+        if not per_tag:
+            continue
+        best = max(per_tag, key=lambda t: per_tag[t])
+        worst = min(per_tag, key=lambda t: per_tag[t])
+        rows.append(
+            [_label(name), f"`{best}` ({per_tag[best]:.3f})", f"`{worst}` ({per_tag[worst]:.3f})"]
+        )
+    return [*lines, *_table(["Modèle", "Meilleur tag (F1)", "Pire tag (F1)"], rows)]
+
+
+def _section_latency(
+    sources: ReportSources, figures: dict[str, Path], report_path: Path
+) -> list[str]:
+    lines = ["## 6. Qualité vs latence", ""]
+    if "quality_latency" in figures:
+        lines += [
+            _link(
+                figures["quality_latency"],
+                report_path,
+                "micro-F1 Test en fonction de la latence p50 (échelle log)",
+            ),
+            "",
+        ]
+    rec = sources.recommended
+    rec_latency = _get(sources.test.get(rec), *LATENCY_SINGLE_P50)
+    if not rec_latency:
+        return [*lines, f"Latence de {_label(rec)} indisponible."]
+    lines.append(
+        f"Latence p50 sur 1 titre de {_label(rec)} ({rec_latency:.3g} ms) comparée aux "
+        "autres modèles :"
+    )
+    lines.append("")
+    for name in _ordered_by_micro(sources):
+        other = _get(sources.test[name], *LATENCY_SINGLE_P50)
+        if name == rec or not other:
+            continue
+        if other > rec_latency:
+            lines.append(
+                f"- {_label(rec)} est {other / rec_latency:.1f} fois plus rapide que "
+                f"{_label(name)} ({other:.3g} ms)."
+            )
+        else:
+            lines.append(
+                f"- {_label(rec)} est {rec_latency / other:.1f} fois plus lent que "
+                f"{_label(name)} ({other:.3g} ms)."
+            )
+    return lines
+
+
+def _section_ceiling(sources: ReportSources) -> list[str]:
+    lines = ["## 7. Plafond de P@3", ""]
+    stats = sources.split_stats
+    if stats is None:
+        return [*lines, "Plafond indisponible : `data/processed/` absent (lancez `make data`)."]
+    rows = []
+    for name in _ordered_by_micro(sources):
+        p3 = _get(sources.test[name], "ranking", "precision_at_3")
+        share = (
+            MISSING
+            if p3 is None or not stats.p_at_k_ceiling
+            else f"{p3 / stats.p_at_k_ceiling:.3f}"
+        )
+        rows.append([_label(name), _fmt(p3), share])
+    return [
+        *lines,
+        f"Une question du Test porte en moyenne {stats.labels_per_question_test:.3f} labels. "
+        f"P@{RANKING_K} divise toujours par {RANKING_K} : même un classement parfait ne dépasse "
+        f"pas mean(min(|vrais|, {RANKING_K})) / {RANKING_K} = **{stats.p_at_k_ceiling:.3f}** "
+        "sur ce Test.",
+        "",
+        *_table(["Modèle", f"P@{RANKING_K}", f"P@{RANKING_K} / plafond"], rows),
+    ]
+
+
+def _verified(ok: bool, text: str) -> str:
+    return text if ok else f"**Non vérifié :** {text}"
+
+
+def _fmt_ci(ci: tuple[float, float] | None) -> str:
+    return MISSING if ci is None else f"[{ci[0]:.3f}, {ci[1]:.3f}]"
+
+
+def _quality_argument(f: RecommendationFacts) -> str:
+    rec, fb = f.recommended, f.fallback
+    ci = (
+        f"{_fmt_ci(f.ci[rec])} pour {rec}, {_fmt_ci(f.ci[fb])} pour {fb}"
+        if f.ci_overlap is not None
+        else "IC95 indisponibles"
+    )
+    if f.micro_leader is None:
+        lead = f"micro-F1 identiques ({f.micro[rec]:.3f})"
+    else:
+        other = fb if f.micro_leader == rec else rec
+        lead = (
+            f"{f.micro_leader} est légèrement devant ({f.micro[f.micro_leader]:.3f} contre "
+            f"{f.micro[other]:.3f}, écart {f.micro_diff:.3f})"
+        )
+    if f.ci_overlap:
+        return (
+            f"(a) Qualité : micro-F1 Test statistiquement à égalité, les IC95 se recouvrent "
+            f"({ci}) ; sur le micro-F1, {lead}."
+        )
+    return _verified(
+        False,
+        f"(a) Qualité : les IC95 du micro-F1 Test ne se recouvrent pas "
+        f"({ci}) ; {lead}. L'égalité statistique ne tient pas.",
+    )
+
+
+def _ranking_argument(f: RecommendationFacts) -> str:
+    rec, fb = f.recommended, f.fallback
+    values = " ; ".join(
+        f"{RANKING_LABELS.get(m, m)} {_fmt(v[rec])} contre {_fmt(v[fb])}"
+        for m, v in f.ranking.items()
+    )
+    ok = all(leader == rec for leader in f.ranking_leaders.values())
+    text = (
+        f"(b) Départage par les métriques de classement, qui correspondent à l'usage produit "
+        f"(suggérer {RANKING_K} tags) : {values} ({rec} contre {fb})."
+    )
+    if ok:
+        return f"{text} Avantage {rec}."
+    behind = [RANKING_LABELS.get(m, m) for m, leader in f.ranking_leaders.items() if leader != rec]
+    return _verified(False, f"{text} {rec} n'est pas devant en {_join(behind)}.")
+
+
+def _latency_argument(f: RecommendationFacts) -> str:
+    rec, fb = f.recommended, f.fallback
+    values = (
+        f"p50 sur 1 titre : {_fmt(f.latency[rec], '.3g')} ms pour {rec}, "
+        f"{_fmt(f.latency[fb], '.3g')} ms pour {fb}"
+    )
+    if f.faster == rec and f.latency_ratio is not None:
+        return f"(c) Latence : {rec} est ×{f.latency_ratio:.1f} plus rapide ({values})."
+    return _verified(False, f"(c) Latence : {rec} n'est pas plus rapide ({values}).")
+
+
+def _size_argument(f: RecommendationFacts, encoder_mb: float | None) -> str:
+    rec, fb = f.recommended, f.fallback
+    values = f"{_fmt(f.size[rec], '.3g')} Mo contre {_fmt(f.size[fb], '.3g')} Mo"
+    if f.larger == rec and f.size_ratio is not None:
+        cause = (
+            f", dont {encoder_mb:.3g} Mo pour l'encodeur pré-entraîné embarqué "
+            f"(`models/{rec}/{ENCODER_SUBDIR}/`)"
+            if encoder_mb is not None
+            else " (taille du dossier `models/<modèle>/`, encodeur embarqué compris)"
+        )
+        return (
+            f"(d) Compromis assumé : {rec} est ×{f.size_ratio:.1f} plus volumineux "
+            f"({values}{cause})."
+        )
+    return f"(d) Taille : pas de compromis, {rec} n'est pas plus volumineux ({values})."
+
+
+def _section_recommendation(sources: ReportSources) -> list[str]:
+    title = ["## 8. Recommandation", ""]
+    f = _recommendation_facts(sources)
+    if f is None:
+        missing = sources.recommended if sources.recommended not in sources.test else "repli"
+        body = [
+            f"Recommandation indisponible : `{sources.recommended}` (`configs/serving.yaml`) "
+            f"ou son modèle de repli n'a pas de rapport de Test ({missing})."
+        ]
+        return [*title, *_block("recommendation", body)]
+    rec, fb = f.recommended, f.fallback
+    rows = []
+    for label, path, higher, spec in RECOMMENDATION_ROWS:
+        a, b = _get(sources.test[rec], *path), _get(sources.test[fb], *path)
+        diff = MISSING if a is None or b is None else format(a - b, "+" + spec)
+        leader = _leader({rec: a, fb: b}, higher)
+        rows.append([label, _fmt(a, spec), _fmt(b, spec), diff, leader or "égalité"])
+    checks = [
+        f.ci_overlap is True,
+        all(leader == rec for leader in f.ranking_leaders.values()),
+        f.faster == rec,
+    ]
+    conclusion = (
+        f"Conclusion : à qualité Test statistiquement équivalente, {rec} est préféré pour son "
+        f"classement et sa latence, au prix de sa taille ; {fb} reste le repli."
+        if all(checks)
+        else "Conclusion : l'argumentaire n'est pas entièrement vérifié par les données (points "
+        "marqués « Non vérifié ») ; la recommandation de `configs/serving.yaml` est à réexaminer."
+    )
+    body = [
+        f"**Production : `{rec}` ; repli : `{fb}`** (noms lus dans `configs/serving.yaml`). Le "
+        f"critère de recommandation est consigné dans l'ADR {ADR_RECOMMENDATION} (`docs/adr/`). "
+        "Les métriques Val ont servi au réglage et ne sont pas un argument : tout ce qui suit "
+        "porte sur le Test.",
+        "",
+        *_table(["Métrique (Test)", rec, fb, f"écart ({rec} − {fb})", "avantage"], rows),
+        "",
+        "Argumentaire :",
+        "",
+        f"- {_quality_argument(f)}",
+        f"- {_ranking_argument(f)}",
+        f"- {_latency_argument(f)}",
+        f"- {_size_argument(f, sources.encoder_size_mb.get(rec))}",
+        "",
+        conclusion,
+    ]
+    return [*title, *_block("recommendation", body)]
+
+
+def _experiments_lines(sources: ReportSources) -> list[str]:
+    url = ISSUE_URL.format(number=EXPERIMENTS_ISSUE)
+    exp = sources.experiments
+    if exp is None:
+        return [
+            f"Historique des configurations essayées : voir l'[issue #{EXPERIMENTS_ISSUE}]"
+            f"({url}) (`reports/distilbert_experiments.json` absent, lancez "
+            "`make experiments-summary`)."
+        ]
+    configs = exp.get("configs") or []
+    source = exp.get("source") or {}
+    rows = [
+        [
+            f"**{c['config']}** (retenue)" if c.get("retained") else c["config"],
+            f"{c['mean']:.3f} ± {_fmt(c.get('std'))}",
+            _fmt(c.get("best_seed_val_micro_f1")),
+            _fmt(c.get("duration_s"), ".0f"),
+        ]
+        for c in configs
+    ]
+    n = exp.get("n_seeds")
+    lines = [
+        f"Configurations essayées (micro-F1 Val sur {n} seeds), tirées de l'[issue "
+        f"#{source.get('issue', EXPERIMENTS_ISSUE)}]({source.get('comment_url') or url}) par "
+        "`make experiments-summary` :",
+        "",
+        *_table(["Configuration", "Moyenne ± std", "Meilleure seed", "Durée (s)"], rows),
+        "",
+        f"Critère fixé à l'avance : la moyenne des {n} seeds "
+        f"(« {exp.get('criterion_text', '')} »), pas la meilleure seed.",
+    ]
+    retained = [c for c in configs if c.get("retained")]
+    if configs and retained:
+        best_mean = max(configs, key=lambda c: c["mean"])
+        best_seed = max(configs, key=lambda c: c.get("best_seed_val_micro_f1") or 0)
+        if best_mean is retained[0]:
+            lines.append(
+                f"La configuration retenue a la meilleure moyenne ({best_mean['mean']:.3f})."
+            )
+        else:
+            lines.append(
+                f"**Attention :** la configuration retenue n'a pas la meilleure moyenne "
+                f"({best_mean['config']} : {best_mean['mean']:.3f})."
+            )
+        if best_seed is not retained[0]:
+            lines.append(
+                f"La meilleure seed isolée ({best_seed['best_seed_val_micro_f1']:.3f}, "
+                f"{best_seed['config']}) appartient à une configuration non retenue : "
+                "ce n'est pas le critère."
+            )
+    return lines
+
+
+def _section_distilbert(
+    sources: ReportSources, figures: dict[str, Path], report_path: Path
+) -> list[str]:
+    params = sources.config_facts["distilbert"]
+    lines = ["## 9. DistilBERT : entraînement", ""]
+    keys = (
+        "pretrained",
+        "max_length",
+        "learning_rate",
+        "batch_size",
+        "max_epochs",
+        "early_stopping_patience",
+        "use_pos_weight",
+        "seeds",
+    )
+    lines += [
+        "Configuration retenue (`configs/config.yaml`, `models.distilbert`) : "
+        + ", ".join(f"`{k}` = {params[k]}" for k in keys if k in params)
+        + ".",
+        "",
+    ]
+    seeds = _get(sources.val.get(CURVES_MODEL), "seeds")
+    if isinstance(seeds, dict) and seeds.get("per_seed"):
+        per_seed = seeds["per_seed"]
+        rows = [[str(s["seed"]), str(s["best_epoch"]), _fmt(s["val_micro_f1"])] for s in per_seed]
+        best = max(per_seed, key=lambda s: s["val_micro_f1"])
+        lines += [
+            *_table(["Seed", "Meilleure epoch", "micro-F1 Val"], rows),
+            "",
+            f"Moyenne ± écart-type (d'échantillon) : {seeds['mean']:.3f} ± "
+            f"{_fmt(seeds.get('std'))}. "
+            f"Le modèle servi est la meilleure seed (seed {best['seed']}, "
+            f"{best['val_micro_f1']:.3f} sur Val).",
+            "",
+        ]
+    else:
+        lines += [
+            "Seeds indisponibles : `reports/val_metrics.json` absent (lancez `make val-summary`).",
+            "",
+        ]
+    if sources.history and "curves" in figures:
+        lines += [
+            _link(
+                figures["curves"],
+                report_path,
+                "perte d'entraînement et micro-F1 Val par epoch, une courbe par seed",
+            ),
+            "",
+        ]
+    else:
+        lines += [
+            f"Courbes indisponibles : {sources.config_facts['history']} absent "
+            "(local, produit par `make train-bert`).",
+            "",
+        ]
+    return [*lines, *_experiments_lines(sources)]
+
+
+def _section_similarity(sources: ReportSources) -> list[str]:
+    lines = ["## 10. Recherche de questions similaires", ""]
+    s = sources.similarity
+    if s is None:
+        return [
+            *lines,
+            "Rapport de similarité indisponible : `reports/similarity.json` absent "
+            "(lancez `make index`).",
+        ]
+    latency = s.get("query_latency_ms") or {}
+    return [
+        *lines,
+        f"Index de {s.get('n_indexed')} titres encodés par `{s.get('encoder')}`. Sur les "
+        f"{s.get('n_queries')} questions du {s.get('split')}, tag-overlap@{s.get('k')} = "
+        f"**{_fmt(s.get('tag_overlap_at_k'))}** (part des {s.get('k')} voisins qui partagent au "
+        f"moins un tag avec la question) ; latence par requête p50 "
+        f"{_fmt(latency.get('p50'), '.3g')} ms, p95 {_fmt(latency.get('p95'), '.3g')} ms.",
+    ]
+
+
+def _section_measures(sources: ReportSources) -> list[str]:
+    latency = sources.config_facts["latency"]
+    devices = sorted({str(_get(d, "ops", "latency_device")) for d in sources.test.values()})
+    n_resamples = _first(sources, "robustness", "n_resamples")
+    confidence = _first(sources, "robustness", "confidence")
+    n_seeds = len(sources.config_facts["distilbert"].get("seeds", []))
+    train_devices = ", ".join(
+        f"{name} `{_get(d, 'ops', 'train_device')}`" for name, d in sources.test.items()
+    )
+    return [
+        "## 12. Précisions de mesure",
+        "",
+        f"- Latence : {latency['n_warmup']} appels de chauffe puis {latency['n_runs']} appels "
+        f"mesurés, sur 1 titre et sur un batch de {latency['batch_size']} titres, device "
+        f"`{', '.join(devices)}`.",
+        f"- IC95 : bootstrap percentile du micro-F1 ({n_resamples} tirages des questions du "
+        f"Test, confiance {confidence}).",
+        "- Taille : somme des fichiers de `models/<modèle>/` en octets / 1e6 (pour un modèle à "
+        "encodeur pré-entraîné, l'encodeur embarqué est compris).",
+        f"- Temps d'entraînement : {CURVES_MODEL} = total des {n_seeds} seeds ; "
+        "minilm_linear = la tête seule quand le cache d'embeddings existait (sinon "
+        f"l'encodage est inclus). Devices bruts d'entraînement : {train_devices}.",
+        "- Le Test est évalué une seule fois par `make evaluate`, sans aucun réglage ensuite.",
+    ]
+
+
+def render_markdown(sources: ReportSources, figures: dict[str, Path], report_path: Path) -> str:
+    """Full ``comparison.md``; figure links are relative to ``report_path``."""
+    sections = [
+        _header(sources),
+        _section_split(sources),
+        _section_results(sources, figures, report_path),
+        _section_val_test(sources),
+        _section_significance(sources),
+        _section_per_tag(sources, figures, report_path),
+        _section_latency(sources, figures, report_path),
+        _section_ceiling(sources),
+        _section_recommendation(sources),
+        _section_distilbert(sources, figures, report_path),
+        _section_similarity(sources),
+        _section_measures(sources),
+    ]
+    return "\n\n".join("\n".join(lines) for lines in sections) + "\n"
