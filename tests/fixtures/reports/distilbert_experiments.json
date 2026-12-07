@@ -9,6 +9,7 @@
   "criterion": "mean_val_micro_f1_over_seeds",
   "criterion_text": "critère fixé à l'avance : la moyenne.",
   "n_seeds": 3,
+  "decimals": 3,
   "configs": [
     {"config": "10 epochs, lr 5e-5", "mean": 0.62, "std": 0.01, "best_seed_val_micro_f1": 0.63, "duration_s": 500.0, "retained": false},
     {"config": "25 epochs, patience 3, lr 5e-5", "mean": 0.64, "std": 0.01, "best_seed_val_micro_f1": 0.65, "duration_s": 800.0, "retained": true},
