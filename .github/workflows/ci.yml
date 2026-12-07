@@ -31,6 +31,8 @@ jobs:
 
   regression:
     runs-on: ubuntu-latest
+    env:
+      HF_HUB_OFFLINE: "1"  # aucun téléchargement Hugging Face dans ce job
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.4.2  # pas de tag majeur flottant depuis v8

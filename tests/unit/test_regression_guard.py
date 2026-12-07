@@ -27,3 +27,8 @@ def test_ci_regression_job_runs_the_marker_without_the_dl_extra():
     commands = [step.get("run", "") for step in workflow["jobs"]["regression"]["steps"]]
     assert any("pytest" in c and "-m regression" in c for c in commands)
     assert not any("--extra dl" in c for c in commands)
+
+
+def test_ci_regression_job_runs_offline_from_hugging_face():
+    workflow = yaml.safe_load(CI_WORKFLOW.read_text(encoding="utf-8"))
+    assert workflow["jobs"]["regression"].get("env", {}).get("HF_HUB_OFFLINE") == "1"
