@@ -1,9 +1,11 @@
 """FastAPI application (PRD §8): ``python -m stacktagger.api.main`` (``make serve``).
 
 Models are loaded once at startup by ``TaggingService.from_config`` (Degraded mode when one is
-missing). HTTP codes: 422 invalid body, 404 unknown model or model not enabled in
-``serving.yaml``, 503 enabled model or similarity index not loaded; ``/health`` always answers
-200 with ``status`` ``"ok"`` or ``"degraded"``.
+missing), and the MiniLM encoder is warmed up there too (``TaggingService.warm_up``).
+
+HTTP codes: 422 invalid body, 404 unknown model or model not enabled in ``serving.yaml``, 503
+enabled model or similarity index not loaded; ``/health`` always answers 200 with ``status``
+``"ok"`` or ``"degraded"``.
 """
 
 from __future__ import annotations
@@ -63,6 +65,7 @@ def create_app(service: TaggingService | None = None) -> FastAPI:
             serving = load_serving_config(cfg)
             configure_json_logging(serving.log_level)
             app.state.service = TaggingService.from_config(cfg, serving)
+        app.state.service.warm_up()
         yield
 
     app = FastAPI(

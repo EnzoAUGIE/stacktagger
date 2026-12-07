@@ -204,6 +204,66 @@ def test_similar_without_index_is_503(tmp_path):
     assert client.post("/similar", json={"title": "django list"}).status_code == 503
 
 
+# --- MiniLM encoder loaded at startup -----------------------------------------------------------
+
+
+class _BrokenEncoder(FakeEncoder):
+    def __init__(self, error: Exception) -> None:
+        super().__init__()
+        self.error = error
+
+    def encode(self, texts: list[str]) -> np.ndarray:
+        raise self.error
+
+
+def _service_with_encoder(tmp_path: Path, encoder: FakeEncoder) -> TaggingService:
+    service = _service(tmp_path)
+    service.models["minilm_linear"].encoder = encoder
+    service.index = SimilarityIndex(
+        FakeEncoder().encode(INDEXED),  # another instance: `encoder` sees no call before startup
+        [10, 20, 30, 40],
+        INDEXED,
+        [("python",), ("jquery",), ("c",), ("c#",)],
+        encoder=encoder,
+        encoder_name="fake",
+    )
+    return service
+
+
+def test_the_minilm_encoder_is_loaded_at_startup_before_the_first_request(tmp_path):
+    encoder = FakeEncoder()
+    app = create_app(_service_with_encoder(tmp_path, encoder))
+
+    with TestClient(app) as client:
+        assert len(encoder.calls) == 1  # startup, no request yet
+        client.post("/similar", json={"title": "django list"})
+        assert len(encoder.calls) == 2
+
+
+def test_an_encoder_that_fails_at_startup_degrades_minilm_and_similarity(tmp_path, caplog):
+    secret = f"{tmp_path}/models/minilm_linear/encoder/model.safetensors"
+    service = _service_with_encoder(tmp_path, _BrokenEncoder(OSError(f"cannot read {secret}")))
+
+    with caplog.at_level(logging.INFO), TestClient(create_app(service)) as client:
+        health = client.get("/health")
+        predict = client.post("/predict", json={"title": TITLE})
+        minilm = client.post("/predict", json={"title": TITLE, "model": "minilm_linear"})
+        similar = client.post("/similar", json={"title": "django list"})
+
+    assert health.status_code == 200
+    assert health.json()["status"] == "degraded"
+    assert health.json()["models_unavailable"] == {
+        "minilm_linear": "échec du chargement de l'encodeur"
+    }
+    assert health.json()["similarity_available"] is False
+    assert predict.json()["model"] == "tfidf_linear"
+    assert minilm.status_code == 503
+    assert similar.status_code == 503
+    for response in (health, minilm, similar):
+        assert str(tmp_path) not in response.text
+    assert secret in caplog.text
+
+
 # --- OpenAPI -------------------------------------------------------------------------------------
 
 

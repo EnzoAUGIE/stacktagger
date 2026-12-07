@@ -45,6 +45,7 @@ Loader = Callable[[str, Config], TagModel]
 REASON_ARTEFACT_MISSING = "artefact introuvable"
 REASON_DEPENDENCY_MISSING = "dépendance manquante (extra dl)"
 REASON_LOAD_FAILED = "échec du chargement"
+REASON_ENCODER_FAILED = "échec du chargement de l'encodeur"
 SIMILARITY_DISABLED = "similarité désactivée dans serving.yaml"
 SIMILARITY_NO_ENCODER = f"{ENCODER_MODEL} non chargé"
 SIMILARITY_INDEX_MISSING = "index de similarité introuvable"
@@ -228,6 +229,32 @@ class TaggingService:
             )
             return None, SIMILARITY_ENCODER_MISMATCH
         return index, ""
+
+    def warm_up(self) -> None:
+        """Load the ``minilm_linear`` encoder now, so that no request pays for its loading.
+
+        On failure (Degraded mode), ``minilm_linear`` and the similarity index, which shares
+        its encoder, become unavailable; the full error is logged.
+        """
+        encoder = getattr(self.models.get(ENCODER_MODEL), "encoder", None)
+        if encoder is None:
+            return
+        try:
+            encoder.encode(["warm up"])
+        except Exception as exc:  # a broken encoder must not prevent the startup
+            logger.warning(
+                "Model %s unavailable (%s): %s: %s",
+                ENCODER_MODEL,
+                REASON_ENCODER_FAILED,
+                type(exc).__name__,
+                exc,
+            )
+            del self.models[ENCODER_MODEL]
+            self.unavailable[ENCODER_MODEL] = REASON_ENCODER_FAILED
+            if self.index is not None:
+                self.index, self.similarity_reason = None, SIMILARITY_NO_ENCODER
+        else:
+            logger.info("Encoder of %s loaded", ENCODER_MODEL)
 
     # --- health and models -----------------------------------------------------------------
 
