@@ -79,3 +79,9 @@ def test_set_global_seed_makes_numpy_and_random_reproducible():
     second = (np.random.rand(), random.random())
     assert first == second
     assert os.environ["PYTHONHASHSEED"] == "123"
+
+
+def test_every_registered_model_has_a_config_section(real_config):
+    from stacktagger.models.registry import available_models
+
+    assert set(real_config.models) == set(available_models())
