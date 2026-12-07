@@ -11,7 +11,7 @@ Le CSV est au format long (9 999 lignes pour 4 609 questions, de 1 à 5 lignes p
 
 ## Conséquences
 
-- Le split se fait en deux appels : d'abord Train contre le reste (30 %), puis le reste coupé en deux (Val et Test). Les tailles sont donc approximatives, autour de 2 501 / 536 / 536.
+- Le split se fait en deux appels : d'abord Train contre le reste (30 %), puis le reste coupé en deux (Val et Test). Les tailles sont donc approximatives, observées : 2 504 / 530 / 539.
 - Des tests vérifient qu'**aucun `post_id` n'est partagé** entre deux parts, que l'union des trois parts fait exactement les 3 573 questions étiquetées, et que **chacun des 30 labels est présent dans chaque part**.
 - Le seul titre en double du jeu (« Help with SELECT statement », 2 `post_id` distincts) peut tomber dans deux parts différentes. On l'accepte : ce sont deux questions distinctes.
 - Refaire le split invalide tous les modèles entraînés et toutes les métriques déjà produites.

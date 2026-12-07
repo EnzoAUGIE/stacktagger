@@ -33,7 +33,7 @@ Le tag **`null`** existe réellement (4 lignes). `pd.read_csv` le transforme en 
 
 ## 3. Labels (tags)
 
-- **681 tags distincts**, très longue traîne ; seuls **55 tags** ont ≥ 30 occurrences.
+- **682 tags distincts** en comptant `null` (**681** sans lui), très longue traîne ; seuls **55 tags** ont ≥ 30 occurrences.
 - Tags par question : 1 → 1 323 · 2 → 1 727 · 3 → 1 104 · 4 → 365 · 5 → 90.
 - `tag_position` : 0 → 4 579 · 1 → 3 245 · 2 → 1 566 · 3 → 503 · 4 → 106.
 
