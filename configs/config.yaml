@@ -15,6 +15,8 @@ paths:
   similarity_report: reports/similarity.json     # tag-overlap@k + latence (T09)
   val_metrics: reports/val_metrics.json          # copie des métriques val de train_meta.json (T11)
   serving: configs/serving.yaml                  # modèles servis par l'API (T10)
+  error_analysis: reports/error_analysis.json    # enseignements chiffrés du notebook 02 (T16)
+  distilbert_experiments: reports/distilbert_experiments.json  # configs DistilBERT de l'issue #8 (T15)
 
 labels:
   top_k: 30

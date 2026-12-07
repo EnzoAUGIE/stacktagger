@@ -95,6 +95,12 @@ def test_serving_and_similarity_paths_are_resolved_under_the_root(tmp_path):
     assert cfg.paths.serving == tmp_path / "configs/serving.yaml"
 
 
+def test_report_input_paths_are_resolved_under_the_root(tmp_path):
+    cfg = load_config(_write_project_config(tmp_path))
+    assert cfg.paths.error_analysis == tmp_path / "reports/error_analysis.json"
+    assert cfg.paths.distilbert_experiments == tmp_path / "reports/distilbert_experiments.json"
+
+
 def test_search_section_only_holds_k_the_encoder_comes_from_minilm_linear(real_config):
     assert real_config.search.k == 5
     assert set(type(real_config.search).model_fields) == {"k"}
