@@ -12,7 +12,12 @@ import pytest
 import uvicorn
 
 from stacktagger.api import logging as api_logging
-from stacktagger.api.logging import UVICORN_LOGGERS, JsonFormatter, configure_json_logging
+from stacktagger.api.logging import (
+    UVICORN_ACCESS_LOGGER,
+    UVICORN_LOGGERS,
+    JsonFormatter,
+    configure_json_logging,
+)
 
 
 def _record(**extra) -> logging.LogRecord:
@@ -85,14 +90,12 @@ def test_configured_logging_writes_json_lines(restore_root_logger, monkeypatch):
 
 @pytest.fixture
 def restore_uvicorn_loggers(restore_root_logger):
-    saved = {
-        name: (list(logging.getLogger(name).handlers), logging.getLogger(name).propagate)
-        for name in UVICORN_LOGGERS
-    }
+    loggers = [logging.getLogger(name) for name in (*UVICORN_LOGGERS, UVICORN_ACCESS_LOGGER)]
+    saved = [(lg, list(lg.handlers), lg.propagate, lg.disabled) for lg in loggers]
     yield
-    for name, (handlers, propagate) in saved.items():
-        logging.getLogger(name).handlers[:] = handlers
-        logging.getLogger(name).propagate = propagate
+    for lg, handlers, propagate, disabled in saved:
+        lg.handlers[:] = handlers
+        lg.propagate, lg.disabled = propagate, disabled
 
 
 def test_uvicorn_loggers_emit_json_even_after_uvicorn_default_config(
@@ -109,3 +112,18 @@ def test_uvicorn_loggers_emit_json_even_after_uvicorn_default_config(
     payload = json.loads(line)
     assert payload["logger"] == "uvicorn.error"
     assert payload["message"] == "Application startup complete."
+
+
+def test_uvicorn_access_logger_stays_silent_after_repeated_configuration(
+    restore_uvicorn_loggers, monkeypatch
+):
+    stream = io.StringIO()
+    monkeypatch.setattr(api_logging.sys, "stderr", stream)
+
+    configure_json_logging("INFO")
+    configure_json_logging("INFO")  # e.g. main() then the lifespan
+    access = logging.getLogger(UVICORN_ACCESS_LOGGER)
+    access.info('127.0.0.1:1 - "GET /health HTTP/1.1" 200')
+
+    assert access.hasHandlers() is False  # uvicorn's h11/httptools test for access logging
+    assert stream.getvalue() == ""

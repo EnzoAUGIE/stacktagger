@@ -18,7 +18,8 @@ EXTRA_FIELDS = (
     "tags",
     "title",
 )
-UVICORN_LOGGERS = ("uvicorn", "uvicorn.error", "uvicorn.access")
+UVICORN_LOGGERS = ("uvicorn", "uvicorn.error")
+UVICORN_ACCESS_LOGGER = "uvicorn.access"
 
 
 class JsonFormatter(logging.Formatter):
@@ -42,13 +43,20 @@ class JsonFormatter(logging.Formatter):
 def configure_json_logging(level: str = "INFO") -> None:
     """Send the root logger to stderr as JSON lines; calling it again only updates the level.
 
-    The uvicorn loggers lose any handler of their own (e.g. uvicorn's default text config) and
-    propagate to the root JSON handler, so the server lines are JSON too.
+    The uvicorn server loggers lose any handler of their own (e.g. uvicorn's default text
+    config) and propagate to the root JSON handler, so the server lines are JSON too. The uvicorn
+    access logger is silenced for good (no handler, no propagation, disabled): the middleware
+    already emits one ``request`` event per HTTP request, and uvicorn only writes access lines
+    when that logger ``hasHandlers()``.
     """
     for name in UVICORN_LOGGERS:
         uvicorn_logger = logging.getLogger(name)
         uvicorn_logger.handlers.clear()
         uvicorn_logger.propagate = True
+    access_logger = logging.getLogger(UVICORN_ACCESS_LOGGER)
+    access_logger.handlers.clear()
+    access_logger.propagate = False
+    access_logger.disabled = True
     root = logging.getLogger()
     root.setLevel(level)
     if any(isinstance(h.formatter, JsonFormatter) for h in root.handlers):

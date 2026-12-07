@@ -5,17 +5,24 @@ Seam: ``create_app(service)`` + ``TestClient``.
 
 from __future__ import annotations
 
+import io
+import json
 import logging
 import runpy
 import shutil
+import socket
+import threading
+import time
 from pathlib import Path
 
+import httpx
 import numpy as np
 import pytest
 import uvicorn
 import yaml
 from fastapi.testclient import TestClient
 
+from stacktagger.api import logging as api_logging
 from stacktagger.api import main as api_main
 from stacktagger.api.dependencies import TaggingService
 from stacktagger.api.main import create_app
@@ -329,6 +336,56 @@ def test_main_hands_logging_to_our_json_config_without_uvicorn_access_log(
     [kwargs] = calls
     assert kwargs["log_config"] is None  # no text handlers from uvicorn's default config
     assert kwargs["access_log"] is False  # the middleware already logs the `request` event
+
+
+@pytest.fixture
+def restore_uvicorn_loggers():
+    loggers = [logging.getLogger(name) for name in ("uvicorn", "uvicorn.error", "uvicorn.access")]
+    saved = [(lg, list(lg.handlers), lg.propagate, lg.disabled, lg.level) for lg in loggers]
+    yield
+    for lg, handlers, propagate, disabled, level in saved:
+        lg.handlers[:] = handlers
+        lg.propagate, lg.disabled = propagate, disabled
+        lg.setLevel(level)
+
+
+def _free_port() -> int:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def test_a_real_server_logs_exactly_one_event_per_request(
+    configured_project, restore_uvicorn_loggers, monkeypatch
+):
+    """uvicorn ``configure_logging`` (access_log=False), then our lifespan, then real requests."""
+    stream = io.StringIO()
+    monkeypatch.setattr(api_logging.sys, "stderr", stream)
+    port = _free_port()
+    config = uvicorn.Config(
+        create_app(), host="127.0.0.1", port=port, log_config=None, access_log=False
+    )
+    server = uvicorn.Server(config)
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    try:
+        deadline = time.monotonic() + 10
+        while not server.started and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert server.started
+        for _ in range(2):
+            assert httpx.get(f"http://127.0.0.1:{port}/health").status_code == 200
+    finally:
+        server.should_exit = True
+        thread.join(timeout=10)
+
+    lines = [json.loads(line) for line in stream.getvalue().splitlines()]
+    per_request = [
+        line
+        for line in lines
+        if line.get("path") == "/health" or (line["logger"] == "uvicorn.access")
+    ]
+    assert [line.get("event") for line in per_request] == ["request", "request"]
 
 
 @pytest.mark.filterwarnings("ignore::RuntimeWarning")  # runpy: module already imported
