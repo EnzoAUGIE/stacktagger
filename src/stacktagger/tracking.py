@@ -153,15 +153,37 @@ def log_split_metrics(
     logged with :func:`log_metrics` as ``<split>.<group>.<key>``. Every mapping whose key starts
     with ``per_tag_prefix`` is indexed by tag names such as ``c#``: it is logged whole with
     :func:`log_dict` as ``<split>_<group>_<key>.json`` (e.g. ``val_classification_per_tag_f1.json``)
-    so the original tag names are kept and two groups never overwrite each other's artifact.
-    A ``None`` run is tolerated.
+    so the original tag names are kept. A ``None`` run is tolerated.
+
+    Raises:
+        ValueError: if two per-tag mappings get the same artifact name (e.g. ``x.y.per_tag_f1``
+            and ``x_y.per_tag_f1``); the names are checked before any MLflow call, so nothing
+            is logged and no artifact is overwritten.
     """
     if run is None:
         return
     aggregates, per_tag = _split_per_tag(metrics, (), per_tag_prefix)
-    for path, values in per_tag.items():
-        log_dict(run, values, "_".join((split, *path)) + ".json")
+    artifacts = _artifact_names(per_tag, split)
+    for name, path in artifacts.items():
+        log_dict(run, per_tag[path], name)
     log_metrics(run, {split: aggregates})
+
+
+def _artifact_names(
+    per_tag: Mapping[tuple[str, ...], Any], split: str
+) -> dict[str, tuple[str, ...]]:
+    """Map each artifact name ``<split>_<path>.json`` to its path; raise ``ValueError`` on clash."""
+    sources: dict[str, list[tuple[str, ...]]] = {}
+    for path in per_tag:
+        sources.setdefault("_".join((split, *path)) + ".json", []).append(path)
+    collisions = {name: paths for name, paths in sources.items() if len(paths) > 1}
+    if collisions:
+        details = "; ".join(
+            f"{name!r} <- {['.'.join(path) for path in paths]}"
+            for name, paths in sorted(collisions.items())
+        )
+        raise ValueError(f"Per-tag artifact names collide: {details}")
+    return {name: paths[0] for name, paths in sources.items()}
 
 
 def main() -> int:

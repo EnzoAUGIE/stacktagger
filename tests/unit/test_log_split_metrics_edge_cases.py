@@ -76,3 +76,23 @@ def test_custom_prefix_selects_which_mappings_become_artifacts(enabled_project: 
 
 def test_empty_metrics_log_nothing(enabled_project: Config) -> None:
     assert _log_and_read(enabled_project, {}, "val") == ({}, {})
+
+
+def test_colliding_artifact_names_raise_before_logging_anything(enabled_project: Config) -> None:
+    # ("x", "y", "per_tag_f1") and ("x_y", "per_tag_f1") both join to val_x_y_per_tag_f1.json:
+    # the second artifact would silently overwrite the first.
+    metrics = {
+        "micro_f1": 0.5,
+        "x": {"y": {"per_tag_f1": {"c#": 0.25}}},
+        "x_y": {"per_tag_f1": {"c++": 0.75}},
+    }
+    with mlflow_run(enabled_project, "edge") as run:
+        run_id = run.info.run_id
+        with pytest.raises(ValueError, match=r"val_x_y_per_tag_f1\.json") as excinfo:
+            log_split_metrics(run, metrics, "val")
+    message = str(excinfo.value)
+    assert "x.y.per_tag_f1" in message
+    assert "x_y.per_tag_f1" in message
+    client = mlflow.MlflowClient(tracking_uri=tracking_uri(enabled_project))
+    assert client.get_run(run_id).data.metrics == {}
+    assert client.list_artifacts(run_id) == []
