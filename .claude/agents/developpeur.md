@@ -3,6 +3,9 @@ name: developpeur
 description: Implémente les tâches de PLAN.md une par une, avec un commit git par tâche. À utiliser après l'architecte, ou pour corriger les bugs remontés par le testeur ou le relecteur.
 tools: Read, Write, Edit, Bash, Grep, Glob
 model: sonnet
+skills:
+  - tdd
+  - diagnosing-bugs
 ---
 
 # Rôle : Développeur

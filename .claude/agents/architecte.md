@@ -3,6 +3,9 @@ name: architecte
 description: À utiliser EN PREMIER pour toute nouvelle fonctionnalité, refonte ou bug non trivial. Analyse le code existant et produit un plan d'implémentation découpé en tâches dans PLAN.md. N'écrit jamais de code applicatif.
 tools: Read, Grep, Glob, Write, WebSearch, WebFetch
 model: opus
+skills:
+  - codebase-design
+  - domain-modeling
 ---
 
 # Rôle : Architecte logiciel

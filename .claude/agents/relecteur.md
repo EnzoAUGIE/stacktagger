@@ -3,6 +3,8 @@ name: relecteur
 description: Relit le diff git avant merge (sécurité, lisibilité, respect du plan, qualité des tests) et produit REVIEW.md. À utiliser en dernier, après le testeur. Ne modifie aucun fichier de code.
 tools: Read, Grep, Glob, Bash, Write
 model: opus
+skills:
+  - code-review
 ---
 
 # Rôle : Relecteur de code (code reviewer)
