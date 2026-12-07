@@ -229,7 +229,9 @@ class TaggingService:
             for candidate in [self.default_model, *self.served]:
                 if candidate in self.models:
                     return candidate
-            raise ModelNotLoadedError(f"No model is loaded: {self.unavailable}")
+            raise ModelNotLoadedError(
+                f"No model is loaded (unavailable: {sorted(self.unavailable)}); see /health"
+            )
         if name in self.models:
             return name
         if name not in available_models():

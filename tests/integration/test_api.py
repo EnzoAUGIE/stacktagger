@@ -1,0 +1,246 @@
+"""T10 FastAPI application (PRD §8), driven through HTTP with fake models (no torch).
+
+Seam: ``create_app(service)`` + ``TestClient``.
+"""
+
+from __future__ import annotations
+
+import logging
+import shutil
+from pathlib import Path
+
+import numpy as np
+import pytest
+import yaml
+from fastapi.testclient import TestClient
+
+from stacktagger.api import main as api_main
+from stacktagger.api.dependencies import TaggingService
+from stacktagger.api.main import create_app
+from stacktagger.search.similarity import SimilarityIndex
+from tests.fixtures.fake_encoder import FakeEncoder
+from tests.fixtures.fake_models import ConstantModel, KeywordModel
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+LABELS = ["c#", "python", "jquery", "java", "php"]
+INDEXED = ["django list", "jquery loop", "malloc error", "how to fix c# error"]
+TITLE = "How to call python from c#"
+
+
+def _constant() -> ConstantModel:
+    model = ConstantModel(LABELS, {}, 0)
+    model.frequencies = np.array([0.4, 0.3, 0.2, 0.1, 0.05])
+    model.thresholds = np.full(len(LABELS), 0.25)
+    return model
+
+
+def _index() -> SimilarityIndex:
+    encoder = FakeEncoder()
+    return SimilarityIndex(
+        encoder.encode(INDEXED),
+        [10, 20, 30, 40],
+        INDEXED,
+        [("python", "django"), ("jquery",), ("c",), ("c#",)],
+        encoder=encoder,
+        encoder_name="fake",
+    )
+
+
+def _service(tmp_path: Path, *, minilm: bool = True, distilbert: bool = True, index: bool = True):
+    models = {"tfidf_linear": _constant(), "naive": KeywordModel(LABELS, {}, 0)}
+    if minilm:
+        models = {"minilm_linear": KeywordModel(LABELS, {}, 0), **models}
+    unavailable = {} if distilbert else {"distilbert": "models/distilbert not found"}
+    if distilbert:
+        models["distilbert"] = _constant()
+    if not minilm:
+        unavailable["minilm_linear"] = "models/minilm_linear not found"
+    return TaggingService(
+        models,
+        unavailable,
+        default_model="minilm_linear",
+        served=["minilm_linear", "tfidf_linear", "distilbert", "naive"],
+        index=_index() if index else None,
+        models_dir=tmp_path / "models",
+        metrics_dir=tmp_path / "reports" / "metrics",
+        default_k=2,
+    )
+
+
+@pytest.fixture
+def client(tmp_path) -> TestClient:
+    return TestClient(create_app(_service(tmp_path)))
+
+
+# --- /health and /models -------------------------------------------------------------------------
+
+
+def test_health_is_ok_when_every_served_model_and_the_index_are_loaded(client):
+    response = client.get("/health")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "ok"
+    assert body["default_model"] == "minilm_linear"
+    assert body["models_loaded"] == ["minilm_linear", "tfidf_linear", "distilbert", "naive"]
+    assert body["models_unavailable"] == {}
+    assert body["similarity_available"] is True
+
+
+def test_health_reports_degraded_mode_with_status_200(tmp_path):
+    client = TestClient(create_app(_service(tmp_path, distilbert=False)))
+    response = client.get("/health")
+    assert response.status_code == 200
+    assert response.json()["status"] == "degraded"
+    assert "distilbert" in response.json()["models_unavailable"]
+
+
+def test_models_lists_every_served_model(client):
+    response = client.get("/models")
+    assert response.status_code == 200
+    names = [m["name"] for m in response.json()]
+    assert names == ["minilm_linear", "tfidf_linear", "distilbert", "naive"]
+    assert set(response.json()[0]) == {"name", "loaded", "version", "size_mb", "test_metrics"}
+
+
+# --- /predict ------------------------------------------------------------------------------------
+
+
+def test_predict_returns_the_suggestion_schema(client):
+    response = client.post("/predict", json={"title": TITLE, "model": "tfidf_linear", "top_k": 3})
+    assert response.status_code == 200
+    body = response.json()
+    assert set(body) == {"model", "tags", "latency_ms"}
+    assert body["model"] == "tfidf_linear"
+    assert [t["tag"] for t in body["tags"]] == ["c#", "python", "jquery"]
+    assert [t["above_threshold"] for t in body["tags"]] == [True, True, False]
+    assert set(body["tags"][0]) == {"tag", "score", "above_threshold"}
+
+
+def test_predict_without_model_uses_minilm_linear(client):
+    response = client.post("/predict", json={"title": TITLE})
+    assert response.json()["model"] == "minilm_linear"
+    assert len(response.json()["tags"]) == 5
+
+
+def test_predict_without_model_falls_back_when_minilm_linear_is_absent(tmp_path):
+    client = TestClient(create_app(_service(tmp_path, minilm=False)))
+    assert client.post("/predict", json={"title": TITLE}).json()["model"] == "tfidf_linear"
+
+
+def test_unknown_model_is_404_with_the_valid_names(client):
+    response = client.post("/predict", json={"title": TITLE, "model": "gpt-5"})
+    assert response.status_code == 404
+    detail = response.json()["detail"]
+    assert "gpt-5" in detail
+    for name in ("naive", "tfidf_linear", "minilm_linear", "distilbert"):
+        assert name in detail
+
+
+def test_declared_but_unloaded_model_is_503(tmp_path):
+    client = TestClient(create_app(_service(tmp_path, distilbert=False)))
+    response = client.post("/predict", json={"title": TITLE, "model": "distilbert"})
+    assert response.status_code == 503
+    assert "not found" in response.json()["detail"]
+
+
+@pytest.mark.parametrize("title", ["ab", "x" * 301, "    "])
+def test_invalid_title_is_422(client, title):
+    assert client.post("/predict", json={"title": title}).status_code == 422
+    assert client.post("/predict/compare", json={"title": title}).status_code == 422
+    assert client.post("/similar", json={"title": title}).status_code == 422
+
+
+def test_predict_logs_a_prediction_event(client, caplog):
+    with caplog.at_level(logging.INFO):
+        client.post("/predict", json={"title": TITLE, "model": "naive"})
+    [record] = [r for r in caplog.records if getattr(r, "event", None) == "prediction"]
+    assert record.model == "naive"
+    assert record.tags
+    assert record.latency_ms >= 0
+    requests = [r for r in caplog.records if getattr(r, "event", None) == "request"]
+    assert requests[-1].path == "/predict"
+    assert requests[-1].status_code == 200
+
+
+# --- /predict/compare and /similar ---------------------------------------------------------------
+
+
+def test_compare_returns_every_loaded_model(client):
+    response = client.post("/predict/compare", json={"title": TITLE, "top_k": 2})
+    assert response.status_code == 200
+    models = [p["model"] for p in response.json()["predictions"]]
+    assert models == ["minilm_linear", "tfidf_linear", "distilbert", "naive"]
+
+
+def test_similar_returns_the_closest_questions(client):
+    response = client.post("/similar", json={"title": "django list"})
+    assert response.status_code == 200
+    body = response.json()
+    assert len(body["results"]) == 2  # default_k
+    assert body["results"][0] == {
+        "post_id": 10,
+        "title": "django list",
+        "tags": ["python", "django"],
+        "score": pytest.approx(1.0, abs=1e-5),
+    }
+    assert body["latency_ms"] >= 0
+    assert len(client.post("/similar", json={"title": "django", "k": 3}).json()["results"]) == 3
+
+
+def test_similar_without_index_is_503(tmp_path):
+    client = TestClient(create_app(_service(tmp_path, index=False)))
+    assert client.post("/similar", json={"title": "django list"}).status_code == 503
+
+
+# --- OpenAPI -------------------------------------------------------------------------------------
+
+
+def test_docs_and_openapi_list_the_five_routes(client):
+    assert client.get("/docs").status_code == 200
+    response = client.get("/openapi.json")
+    assert response.status_code == 200
+    assert {"/health", "/models", "/predict", "/predict/compare", "/similar"} <= set(
+        response.json()["paths"]
+    )
+
+
+# --- startup from the configuration and main() ---------------------------------------------------
+
+
+@pytest.fixture
+def configured_project(tmp_project, monkeypatch):
+    """``tmp_project`` with a ``serving.yaml`` (nothing trained) selected via the env var."""
+    shutil.copy(REPO_ROOT / "configs" / "serving.yaml", tmp_project.paths.serving)
+    monkeypatch.setenv("STACKTAGGER_CONFIG", str(tmp_project.root / "configs" / "config.yaml"))
+    root = logging.getLogger()
+    handlers, level = list(root.handlers), root.level
+    yield tmp_project
+    root.handlers[:] = handlers
+    root.setLevel(level)
+
+
+def test_app_starts_in_degraded_mode_when_nothing_is_trained(configured_project):
+    with TestClient(create_app()) as client:
+        body = client.get("/health").json()
+        assert body["status"] == "degraded"
+        assert body["models_loaded"] == []
+        assert set(body["models_unavailable"]) == {
+            "minilm_linear",
+            "tfidf_linear",
+            "distilbert",
+            "naive",
+        }
+        assert client.post("/predict", json={"title": TITLE}).status_code == 503
+
+
+def test_main_runs_uvicorn_with_the_host_and_port_of_serving_yaml(configured_project, monkeypatch):
+    calls = []
+    monkeypatch.setattr(api_main.uvicorn, "run", lambda app, **kw: calls.append((app, kw)))
+    serving = yaml.safe_load(configured_project.paths.serving.read_text(encoding="utf-8"))
+
+    assert api_main.main() == 0
+
+    [(app, kwargs)] = calls
+    assert app.title == "StackTagger API"
+    assert kwargs["host"] == serving["host"]
+    assert kwargs["port"] == serving["port"]
