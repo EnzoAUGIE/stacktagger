@@ -30,7 +30,7 @@ evaluate: ## Évalue les modèles et écrit reports/ (T03)
 all: data train-baseline train-bert index evaluate ## Pipeline complet
 
 mlflow: ## Interface MLflow sur :5000
-	uv run mlflow ui --backend-store-uri ./mlruns --port 5000
+	uv run mlflow ui --backend-store-uri sqlite:///mlruns/mlflow.db --port 5000
 
 serve: ## API FastAPI sur :8000 (T10)
 	@echo "Pas encore implémenté (T10)"; exit 1
