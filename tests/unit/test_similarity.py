@@ -92,7 +92,13 @@ def test_save_then_load_answers_identically(tmp_path, index, encoder):
     index.save(tmp_path / "idx")
     reloaded = SimilarityIndex.load(tmp_path / "idx", encoder=encoder)
     assert reloaded.encoder_name == index.encoder_name
-    assert reloaded.query("struct union c#", k=3) == index.query("struct union c#", k=3)
+    expected = index.query("struct union c#", k=3)
+    got = reloaded.query("struct union c#", k=3)
+    # Float scores may differ by a few ulps across platforms (ARM vs x86 BLAS).
+    assert [h.score for h in got] == pytest.approx([h.score for h in expected], abs=1e-6)
+    assert {(h.post_id, h.title, h.tags) for h in got} == {
+        (h.post_id, h.title, h.tags) for h in expected
+    }
 
 
 @pytest.mark.parametrize("field", ["n", "dim"])
