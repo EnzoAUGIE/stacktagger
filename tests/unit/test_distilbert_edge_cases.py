@@ -202,3 +202,21 @@ def test_train_model_end_to_end_reads_only_train_and_val(tiny_backbone, tmp_proj
     assert reloaded.context is None
     saved = json.loads((model_dir / "labels_thresholds.json").read_text(encoding="utf-8"))
     assert reloaded.labels == saved["labels"]
+
+
+@pytest.mark.slow
+def test_fit_raises_a_clear_error_when_no_epoch_gives_a_finite_val_micro_f1(
+    tiny_backbone, slow_params, context, monkeypatch
+):
+    # A NaN Val micro-F1 never beats the initial -inf, so no epoch is kept as the best one.
+    def nan_metrics(*args, **kwargs):
+        return {"micro_f1": float("nan")}
+
+    monkeypatch.setattr(distilbert, "classification_metrics", nan_metrics)
+    params = {**slow_params, "max_epochs": 2, "early_stopping_patience": 5}
+    X_train, Y_train = _data(24)
+    X_val, Y_val = _data(9, offset=100)
+
+    model = DistilBertModel(LABELS, params, 42, context=context)
+    with pytest.raises(RuntimeError, match=r"seed 42.*2 epoch.*\[nan, nan\]"):
+        model.fit(X_train, Y_train, X_val, Y_val)
