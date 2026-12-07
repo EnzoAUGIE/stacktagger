@@ -44,7 +44,10 @@ select = ["E", "F", "I", "UP", "B", "SIM"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-markers = ["slow: non-regression tests on real training (run with -m slow)"]
+markers = [
+    "slow: long tests on real data or real models, run locally only (-m slow)",
+    "regression: M1 non-regression on the real Split, run in CI without dl (-m regression)",
+]
 addopts = "-m 'not slow'"
 
 [tool.coverage.run]
