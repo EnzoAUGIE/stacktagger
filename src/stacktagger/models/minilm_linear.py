@@ -2,7 +2,8 @@
 
 The embeddings of every question of the processed dataset are cached (``paths.embeddings``)
 so that training and the similarity index (T09) do not re-encode them. ``sentence_transformers``
-is imported lazily: this module imports and instantiates without the ``dl`` extra.
+is imported lazily (``models.encoder``): this module imports and instantiates without the ``dl``
+extra.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ from sklearn.multiclass import OneVsRestClassifier
 
 from stacktagger.models.base import load_labels_and_thresholds, save_labels_and_thresholds
 from stacktagger.models.context import ModelContext
+from stacktagger.models.encoder import SentenceEncoder, TextEncoder
 from stacktagger.models.tfidf_linear import search_linear_head
 
 logger = logging.getLogger(__name__)
@@ -94,17 +96,31 @@ class MiniLMLinearModel:
         seed: int,
         *,
         context: ModelContext | None = None,
+        encoder: TextEncoder | None = None,
     ) -> None:
         self.labels = list(labels)
         self.params = dict(params)
         self.seed = seed
         self.context = context
         self.thresholds: np.ndarray | None = None
-        self.device: str | None = None  # None: sentence-transformers picks the device
         self.head: OneVsRestClassifier | None = None
         self.best_: dict[str, Any] = {}
         self.search_results_: list[dict[str, Any]] = []
-        self._encoder: Any = None
+        self._encoder: TextEncoder = encoder or SentenceEncoder(
+            self.params["encoder"],
+            batch_size=self.params["batch_size"],
+            normalize=self.params["normalize_embeddings"],
+        )
+
+    @property
+    def encoder(self) -> TextEncoder:
+        """The sentence encoder (shared with the similarity index by the API)."""
+        return self._encoder
+
+    @property
+    def device(self) -> str | None:
+        """Device of the encoder (``None`` until sentence-transformers has picked one)."""
+        return getattr(self._encoder, "device", "cpu")
 
     def fit(
         self, X_train: list[str], Y_train: np.ndarray, X_val: list[str], Y_val: np.ndarray
@@ -185,31 +201,19 @@ class MiniLMLinearModel:
         """Rebuild a fitted model from ``path`` without context; the encoder loads on CPU."""
         labels, thresholds = load_labels_and_thresholds(path)
         payload = json.loads((path / MINILM_FILE).read_text(encoding="utf-8"))
-        model = cls(labels, payload["params"], payload["seed"])
+        params = payload["params"]
+        encoder = SentenceEncoder(
+            params["encoder"],
+            batch_size=params["batch_size"],
+            normalize=params["normalize_embeddings"],
+            device="cpu",
+        )
+        model = cls(labels, params, payload["seed"], encoder=encoder)
         model.head = joblib.load(path / HEAD_FILE)
         model.thresholds = thresholds
         model.best_, model.search_results_ = payload["best"], payload["results"]
-        model.device = "cpu"
         return model
 
     def _encode(self, texts: list[str]) -> np.ndarray:
-        """Encode ``texts`` with the sentence-transformers encoder, loaded on first use."""
-        if self._encoder is None:
-            try:
-                from sentence_transformers import SentenceTransformer
-            except ImportError as exc:
-                raise ImportError(
-                    "MiniLMLinearModel needs sentence-transformers: run `uv sync --extra dl`."
-                ) from exc
-            self._encoder = SentenceTransformer(self.params["encoder"], device=self.device)
-            self.device = str(self._encoder.device)
-        return np.asarray(
-            self._encoder.encode(
-                list(texts),
-                batch_size=self.params["batch_size"],
-                normalize_embeddings=self.params["normalize_embeddings"],
-                convert_to_numpy=True,
-                show_progress_bar=False,
-            ),
-            dtype=np.float32,
-        )
+        """Encode ``texts`` with the sentence encoder."""
+        return self._encoder.encode(list(texts))
