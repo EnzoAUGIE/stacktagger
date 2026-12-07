@@ -4,25 +4,33 @@ The vectors come from the MiniLM encoder of ``minilm_linear`` (``models.minilm_l
 section, the single source of truth for the encoder) through the shared embeddings cache, so
 the index never re-encodes the dataset when the cache matches. The index stores no copy of the
 encoder: it is handed the one of the loaded ``minilm_linear`` model.
+
+``python -m stacktagger.search.similarity`` (``make index``) builds and saves the index, then
+measures Tag-overlap@k once on the Test questions (no tuning) into ``paths.similarity_report``.
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import time
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pandas as pd
 
-from stacktagger.config import Config
-from stacktagger.data.load import load_dataset
-from stacktagger.models.encoder import TextEncoder
-from stacktagger.models.minilm_linear import build_embeddings_cache
+from stacktagger.config import Config, load_config, set_global_seed, setup_logging
+from stacktagger.data.load import load_dataset, load_split
+from stacktagger.models.encoder import SentenceEncoder, TextEncoder
+from stacktagger.models.minilm_linear import ENCODER_DIR, build_embeddings_cache
 
 logger = logging.getLogger(__name__)
 
+REPORT_SCHEMA_VERSION = 1
+OVERLAP_SPLIT = "test"
 INDEX_SCHEMA_VERSION = 1
 EMBEDDINGS_FILE = "embeddings.npy"
 METADATA_FILE = "metadata.parquet"
@@ -105,6 +113,18 @@ class SimilarityIndex:
         scores = self.embeddings @ vector
         return [self._question(row, scores[row]) for row in _top_k(scores, k)]
 
+    def neighbours_of_rows(self, rows: np.ndarray, k: int) -> np.ndarray:
+        """Rows of the ``k`` (at most ``n - 1``) nearest neighbours of each indexed row, best
+        first, shape ``(len(rows), k)``; a row is never its own neighbour.
+        """
+        rows = np.asarray(rows, dtype=np.int64)
+        scores = self.embeddings[rows] @ self.embeddings.T
+        scores[np.arange(len(rows)), rows] = -np.inf
+        k = min(k, self.n - 1)
+        return np.array([_top_k(row_scores, k) for row_scores in scores], dtype=np.int64).reshape(
+            len(rows), k
+        )
+
     def save(self, path: Path) -> None:
         """Write ``embeddings.npy``, ``metadata.parquet`` and ``index.json`` into ``path``."""
         path.mkdir(parents=True, exist_ok=True)
@@ -176,3 +196,93 @@ def build_index(cfg: Config, encoder: TextEncoder) -> SimilarityIndex:
         encoder=encoder,
         encoder_name=params["encoder"],
     )
+
+
+def tag_overlap_at_k(index: SimilarityIndex, post_ids: list[int], k: int) -> float:
+    """Mean, over ``post_ids``, of the share of their ``k`` nearest indexed questions (the
+    question itself excluded) that have at least one Tag in common with them.
+    """
+    rows = index.rows_of(post_ids)
+    neighbours = index.neighbours_of_rows(rows, k)
+    shares = []
+    for row, found in zip(rows, neighbours, strict=True):
+        own = set(index.tags[row])
+        shares.append(np.mean([bool(own & set(index.tags[n])) for n in found]))
+    return float(np.mean(shares))
+
+
+def _query_latency_ms(index: SimilarityIndex, titles: list[str], cfg: Config) -> dict[str, float]:
+    """p50 / p95 latency in ms of one ``query`` (encoding included)."""
+    lat = cfg.evaluation.latency
+    for i in range(lat.n_warmup):
+        index.query(titles[i % len(titles)], cfg.search.k)
+    times = []
+    for i in range(lat.n_runs):
+        start = time.perf_counter()
+        index.query(titles[i % len(titles)], cfg.search.k)
+        times.append((time.perf_counter() - start) * 1000.0)
+    p50, p95 = np.percentile(times, [50, 95])
+    return {"p50": float(p50), "p95": float(p95)}
+
+
+def run_index(cfg: Config, encoder: TextEncoder) -> dict[str, Any]:
+    """Build and save the index, measure Tag-overlap@k on Test and the query latency.
+
+    Writes the report to ``paths.similarity_report`` and returns it.
+    """
+    index = build_index(cfg, encoder)
+    index.save(cfg.paths.similarity_index)
+    test = load_split(cfg, OVERLAP_SPLIT)
+    k = cfg.search.k
+    report = {
+        "schema_version": REPORT_SCHEMA_VERSION,
+        "generated_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "encoder": index.encoder_name,
+        "n_indexed": index.n,
+        "k": k,
+        "split": OVERLAP_SPLIT,
+        "n_queries": len(test.post_ids),
+        "tag_overlap_at_k": tag_overlap_at_k(index, test.post_ids.tolist(), k),
+        "query_latency_ms": _query_latency_ms(index, test.titles, cfg),
+    }
+    path = cfg.paths.similarity_report
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    logger.info(
+        "Tag-overlap@%d on %s = %.4f; index saved to %s, report to %s",
+        k,
+        OVERLAP_SPLIT,
+        report["tag_overlap_at_k"],
+        cfg.paths.similarity_index,
+        path,
+    )
+    return report
+
+
+def default_encoder(cfg: Config) -> SentenceEncoder:
+    """The encoder saved with ``minilm_linear`` (offline), else its Hub identifier."""
+    params = cfg.models[ENCODER_MODEL]
+    options = {"batch_size": params["batch_size"], "normalize": params["normalize_embeddings"]}
+    encoder_dir = cfg.paths.models_dir / ENCODER_MODEL / ENCODER_DIR
+    if encoder_dir.is_dir():
+        return SentenceEncoder.load(encoder_dir, **options)
+    logger.warning(
+        "%s not found: using the encoder %r from the Hugging Face Hub or cache; retrain "
+        "minilm_linear to save it with the model.",
+        encoder_dir,
+        params["encoder"],
+    )
+    return SentenceEncoder(params["encoder"], **options)
+
+
+def main() -> int:
+    """CLI entry point (``make index``)."""
+    cfg = load_config()
+    setup_logging()
+    set_global_seed(cfg.seed)
+    run_index(cfg, default_encoder(cfg))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

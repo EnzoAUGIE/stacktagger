@@ -21,8 +21,8 @@ train-baseline: ## Entraîne naive, tfidf_linear, minilm_linear
 train-bert: ## Entraîne DistilBERT
 	uv run python -m stacktagger.train --model distilbert
 
-index: ## Construit l'index de similarité (T09)
-	@echo "Pas encore implémenté (T09)"; exit 1
+index: ## Construit l'index de similarité et reports/similarity.json (T09)
+	uv run python -m stacktagger.search.similarity
 
 evaluate: ## Évalue les modèles entraînés vers reports/metrics/
 	uv run python -m stacktagger.evaluate

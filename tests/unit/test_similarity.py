@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import time
 
 import numpy as np
@@ -10,7 +11,14 @@ import pandas as pd
 import pytest
 
 from stacktagger.data.make_dataset import build_dataset
-from stacktagger.search.similarity import SimilarityIndex, build_index
+from stacktagger.models.encoder import SentenceEncoder
+from stacktagger.search import similarity
+from stacktagger.search.similarity import (
+    SimilarityIndex,
+    build_index,
+    run_index,
+    tag_overlap_at_k,
+)
 from tests.fixtures.fake_encoder import FakeEncoder
 
 
@@ -103,3 +111,93 @@ def test_query_takes_less_than_50_ms_on_the_mini_index(index):
     start = time.perf_counter()
     index.query("Pure virtual method called", k=5)
     assert (time.perf_counter() - start) * 1000 < 50
+
+
+# --- tag-overlap@k -------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def toy_index() -> SimilarityIndex:
+    """Four questions on a plane: 1 and 2 point right, 3 and 4 point up."""
+    embeddings = np.array([[1.0, 0.0], [0.9, 0.1], [0.0, 1.0], [0.1, 0.9]])
+    tags = [("a", "b"), ("b",), ("c",), ("a",)]
+    return SimilarityIndex(
+        embeddings,
+        [1, 2, 3, 4],
+        ["q1", "q2", "q3", "q4"],
+        tags,
+        encoder=FakeEncoder(),
+        encoder_name="toy",
+    )
+
+
+def test_tag_overlap_on_a_hand_computed_toy_case(toy_index):
+    # k=2 neighbours (itself excluded):
+    #   q1 -> q2 (shares b), q4 (shares a)  : 2/2
+    #   q2 -> q1 (shares b), q4 (a vs b)    : 1/2
+    #   q3 -> q4 (a vs c),   q2 (b vs c)    : 0/2
+    # mean = (1 + 0.5 + 0) / 3 = 0.5
+    assert tag_overlap_at_k(toy_index, [1, 2, 3], k=2) == pytest.approx(0.5)
+
+
+def test_a_question_is_never_its_own_neighbour(toy_index):
+    rows = np.arange(toy_index.n)
+    neighbours = toy_index.neighbours_of_rows(rows, k=toy_index.n)
+    assert neighbours.shape == (4, 3)
+    for row, found in zip(rows, neighbours, strict=True):
+        assert row not in found
+
+
+def test_tag_overlap_of_a_question_whose_only_neighbour_has_other_tags_is_zero(toy_index):
+    assert tag_overlap_at_k(toy_index, [3], k=1) == 0.0
+
+
+# --- run_index and main --------------------------------------------------------------------------
+
+
+def test_run_index_writes_the_index_and_the_report_under_the_project(tmp_project, encoder):
+    report = run_index(tmp_project, encoder)
+
+    root = tmp_project.root
+    assert tmp_project.paths.similarity_index.is_relative_to(root)
+    for name in ("embeddings.npy", "metadata.parquet", "index.json"):
+        assert (tmp_project.paths.similarity_index / name).exists()
+    written = json.loads(tmp_project.paths.similarity_report.read_text(encoding="utf-8"))
+    assert written == report
+    assert tmp_project.paths.similarity_report.is_relative_to(root)
+
+    n_test = len(json.loads(tmp_project.paths.splits.read_text(encoding="utf-8"))["test"])
+    assert report["split"] == "test"
+    assert report["n_queries"] == n_test
+    assert report["k"] == tmp_project.search.k
+    assert report["n_indexed"] == len(pd.read_parquet(tmp_project.paths.dataset))
+    assert report["encoder"] == tmp_project.models["minilm_linear"]["encoder"]
+    assert 0.0 <= report["tag_overlap_at_k"] <= 1.0
+    assert set(report["query_latency_ms"]) == {"p50", "p95"}
+    assert report["query_latency_ms"]["p50"] <= report["query_latency_ms"]["p95"]
+
+
+def test_main_builds_the_index_of_the_configured_project(tmp_project, encoder, monkeypatch):
+    monkeypatch.setenv("STACKTAGGER_CONFIG", str(tmp_project.root / "configs" / "config.yaml"))
+    monkeypatch.setattr(similarity, "default_encoder", lambda cfg: encoder)
+
+    assert similarity.main() == 0
+    assert tmp_project.paths.similarity_report.exists()
+    assert SimilarityIndex.load(tmp_project.paths.similarity_index, encoder).n > 0
+
+
+def test_default_encoder_reads_the_saved_minilm_encoder_offline(tmp_project):
+    encoder_dir = tmp_project.paths.models_dir / "minilm_linear" / "encoder"
+    encoder_dir.mkdir(parents=True)
+    encoder = similarity.default_encoder(tmp_project)
+    assert isinstance(encoder, SentenceEncoder)
+    assert encoder.source == encoder_dir
+    assert encoder.local_files_only is True
+
+
+def test_default_encoder_without_saved_encoder_warns_and_uses_the_hub_id(tmp_project, caplog):
+    with caplog.at_level(logging.WARNING, logger="stacktagger.search.similarity"):
+        encoder = similarity.default_encoder(tmp_project)
+    assert encoder.source == tmp_project.models["minilm_linear"]["encoder"]
+    assert encoder.local_files_only is False
+    assert any(r.levelno == logging.WARNING for r in caplog.records)
