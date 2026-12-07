@@ -79,20 +79,21 @@ def test_missing_or_unavailable_models_are_reported_and_the_service_starts(tmp_p
     assert health.status == "degraded"
     assert health.models_loaded == ["minilm_linear", "tfidf_linear"]
     assert set(health.models_unavailable) == {"distilbert", "naive"}
-    assert "extra dl" in health.models_unavailable["distilbert"]
-    assert "not found" in health.models_unavailable["naive"]
+    assert health.models_unavailable == {
+        "distilbert": "dépendance manquante (extra dl)",
+        "naive": "artefact introuvable",
+    }
 
 
-def test_any_loading_error_puts_the_model_in_degraded_mode(tmp_project):
+def test_any_loading_error_puts_the_model_in_degraded_mode(tmp_project, caplog):
     def loader(name, cfg):
         raise RuntimeError("corrupted artefact")
 
     service = TaggingService.from_config(
         tmp_project, _serving(["minilm_linear"], similarity=False), loader=loader
     )
-    assert service.health().models_unavailable == {
-        "minilm_linear": "RuntimeError: corrupted artefact"
-    }
+    assert service.health().models_unavailable == {"minilm_linear": "échec du chargement"}
+    assert "RuntimeError: corrupted artefact" in caplog.text
 
 
 def test_real_loader_serves_a_trained_naive_model_without_distilbert(tmp_project):
@@ -132,7 +133,7 @@ def test_similarity_index_is_loaded_with_the_minilm_encoder(tmp_project, tmp_pat
     assert service.similar("django list", None).results[0].post_id == 1
 
 
-def test_index_built_with_another_encoder_is_not_served(tmp_project):
+def test_index_built_with_another_encoder_is_not_served(tmp_project, caplog):
     encoder = FakeEncoder()
     minilm = _keyword()
     minilm.encoder = encoder
@@ -152,8 +153,9 @@ def test_index_built_with_another_encoder_is_not_served(tmp_project):
 
     assert service.health().similarity_available is False
     assert service.health().status == "degraded"
-    with pytest.raises(SimilarityUnavailableError, match="encoder"):
+    with pytest.raises(SimilarityUnavailableError, match="autre encodeur"):
         service.similar("a b c", 1)
+    assert "some/other-encoder" in caplog.text
 
 
 def test_without_minilm_linear_similarity_is_unavailable(tmp_project):

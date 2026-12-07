@@ -3,6 +3,10 @@
 The service loads every model of ``serving.yaml`` at startup. A model that cannot be loaded
 (not trained, ``dl`` extra missing, corrupted artefact) puts the service in Degraded mode: it
 starts anyway with the other models and reports the reason in ``health()``.
+
+Reasons shown to clients (``/health``, error ``detail``) are short and stable (``REASON_*``,
+``SIMILARITY_*``): the full error, which may hold absolute paths or internal messages, only goes
+to the logs.
 """
 
 from __future__ import annotations
@@ -37,6 +41,15 @@ from stacktagger.train import TRAIN_META_FILE
 logger = logging.getLogger(__name__)
 
 Loader = Callable[[str, Config], TagModel]
+
+REASON_ARTEFACT_MISSING = "artefact introuvable"
+REASON_DEPENDENCY_MISSING = "dépendance manquante (extra dl)"
+REASON_LOAD_FAILED = "échec du chargement"
+SIMILARITY_DISABLED = "similarité désactivée dans serving.yaml"
+SIMILARITY_NO_ENCODER = f"{ENCODER_MODEL} non chargé"
+SIMILARITY_INDEX_MISSING = "index de similarité introuvable"
+SIMILARITY_INDEX_FAILED = "index de similarité indisponible"
+SIMILARITY_ENCODER_MISMATCH = "index construit avec un autre encodeur"
 
 
 class ServingConfig(BaseModel):
@@ -75,6 +88,15 @@ class ModelNotLoadedError(RuntimeError):
 
 class SimilarityUnavailableError(RuntimeError):
     """The similarity index is not loaded (no ``minilm_linear``, no index, or a mismatch)."""
+
+
+def _short_reason(exc: Exception) -> str:
+    """Client-safe reason of a loading failure (never the message, which may hold paths)."""
+    if isinstance(exc, FileNotFoundError):
+        return REASON_ARTEFACT_MISSING
+    if isinstance(exc, ImportError):
+        return REASON_DEPENDENCY_MISSING
+    return REASON_LOAD_FAILED
 
 
 def _elapsed_ms(start: float) -> float:
@@ -116,7 +138,7 @@ class TaggingService:
         metrics_dir: Path,
         default_k: int,
         similarity_enabled: bool = True,
-        similarity_reason: str = "the similarity index is not loaded",
+        similarity_reason: str = SIMILARITY_INDEX_FAILED,
     ) -> None:
         self.models = dict(models)
         self.unavailable = dict(unavailable)
@@ -139,20 +161,21 @@ class TaggingService:
         for name in serving.models:
             try:
                 models[name] = loader(name, cfg)
-            except (FileNotFoundError, ImportError) as exc:
-                unavailable[name] = str(exc)
             except Exception as exc:  # any broken artefact must not prevent the startup
-                unavailable[name] = f"{type(exc).__name__}: {exc}"
-            if name in unavailable:
-                logger.warning("Model %s unavailable: %s", name, unavailable[name])
+                unavailable[name] = _short_reason(exc)
+                logger.warning(
+                    "Model %s unavailable (%s): %s: %s",
+                    name,
+                    unavailable[name],
+                    type(exc).__name__,
+                    exc,
+                )
             else:
                 logger.info("Model %s loaded", name)
 
-        index, reason = None, "similarity disabled in serving.yaml"
+        index, reason = None, SIMILARITY_DISABLED
         if serving.similarity:
             index, reason = cls._load_index(cfg, models.get(ENCODER_MODEL))
-            if index is None:
-                logger.warning("Similarity search unavailable: %s", reason)
         return cls(
             models,
             unavailable,
@@ -168,22 +191,42 @@ class TaggingService:
 
     @staticmethod
     def _load_index(cfg: Config, minilm: TagModel | None) -> tuple[SimilarityIndex | None, str]:
-        """The index sharing the encoder of the loaded ``minilm_linear``, or why there is none."""
+        """The index sharing the encoder of the loaded ``minilm_linear``, or why there is none.
+
+        The short reason is returned; the detailed one is logged.
+        """
         path = cfg.paths.similarity_index
         if minilm is None:
-            return None, f"{ENCODER_MODEL} is not loaded (its encoder embeds the queries)"
+            logger.warning(
+                "Similarity search unavailable: %s is not loaded (its encoder embeds the queries)",
+                ENCODER_MODEL,
+            )
+            return None, SIMILARITY_NO_ENCODER
         if not (path / INDEX_META_FILE).exists():
-            return None, f"{path} not found; build it with `make index`"
+            logger.warning(
+                "Similarity search unavailable: %s not found; build it with `make index`", path
+            )
+            return None, SIMILARITY_INDEX_MISSING
         expected = minilm.params["encoder"]  # type: ignore[attr-defined]
         try:
             index = SimilarityIndex.load(path, encoder=minilm.encoder)  # type: ignore[attr-defined]
         except Exception as exc:  # a broken index must not prevent the startup
-            return None, f"cannot load {path}: {type(exc).__name__}: {exc}"
-        if index.encoder_name != expected:
-            return None, (
-                f"index built with encoder {index.encoder_name!r} but {ENCODER_MODEL} uses "
-                f"{expected!r}; rebuild it with `make index`"
+            logger.warning(
+                "Similarity search unavailable: cannot load %s: %s: %s",
+                path,
+                type(exc).__name__,
+                exc,
             )
+            return None, SIMILARITY_INDEX_FAILED
+        if index.encoder_name != expected:
+            logger.warning(
+                "Similarity search unavailable: index built with encoder %r but %s uses %r; "
+                "rebuild it with `make index`",
+                index.encoder_name,
+                ENCODER_MODEL,
+                expected,
+            )
+            return None, SIMILARITY_ENCODER_MISMATCH
         return index, ""
 
     # --- health and models -----------------------------------------------------------------

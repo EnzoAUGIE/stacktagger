@@ -10,7 +10,10 @@ import logging
 import pytest
 from fastapi.testclient import TestClient
 
+from stacktagger.api.dependencies import ServingConfig, TaggingService
 from stacktagger.api.main import create_app
+from tests.fixtures.fake_encoder import FakeEncoder
+from tests.fixtures.fake_models import KeywordModel
 from tests.integration.test_api import INDEXED, TITLE, _service
 
 
@@ -125,3 +128,58 @@ def test_error_responses_are_logged_with_their_status_code(tmp_path, caplog, pat
     assert requests[-1].method == "POST"
     assert requests[-1].status_code == status
     assert requests[-1].duration_ms >= 0
+
+
+# --- no internal error or path reaches the client, the logs keep them ---------------------------
+
+
+def _degraded_client(tmp_project, error: Exception) -> TestClient:
+    """minilm_linear (with an encoder, so the index is attempted) loads; distilbert raises."""
+    minilm = KeywordModel(["python", "c#"], {}, 0)
+    minilm.encoder = FakeEncoder()
+    minilm.params = {"encoder": tmp_project.models["minilm_linear"]["encoder"]}
+
+    def loader(name, cfg):
+        if name == "distilbert":
+            raise error
+        return minilm
+
+    serving = ServingConfig(
+        models=["minilm_linear", "distilbert"],
+        default_model="minilm_linear",
+        similarity=True,
+        host="127.0.0.1",
+        port=8000,
+        log_level="INFO",
+    )
+    return TestClient(create_app(TaggingService.from_config(tmp_project, serving, loader=loader)))
+
+
+@pytest.mark.parametrize(
+    ("error_type", "reason"),
+    [
+        (FileNotFoundError, "artefact introuvable"),
+        (RuntimeError, "échec du chargement"),
+    ],
+)
+def test_loading_errors_never_leak_paths_to_the_client_but_are_logged(
+    tmp_project, caplog, error_type, reason
+):
+    secret = f"{tmp_project.root}/models/distilbert/model.safetensors"
+    with caplog.at_level(logging.INFO):
+        client = _degraded_client(tmp_project, error_type(f"cannot open {secret}"))
+
+        health = client.get("/health")
+        predict = client.post("/predict", json={"title": TITLE, "model": "distilbert"})
+        similar = client.post("/similar", json={"title": TITLE})
+
+    assert health.json()["models_unavailable"] == {"distilbert": reason}
+    assert predict.status_code == 503
+    assert reason in predict.json()["detail"]
+    assert similar.status_code == 503
+    assert "index de similarité introuvable" in similar.json()["detail"]
+    for response in (health, predict, similar):
+        assert str(tmp_project.root) not in response.text
+    logs = "\n".join(r.getMessage() for r in caplog.records)
+    assert secret in logs  # the full error stays available to the operator
+    assert str(tmp_project.paths.similarity_index) in logs

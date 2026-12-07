@@ -368,7 +368,7 @@ port: 8000
 log_level: INFO
 ```
 
-`make serve` (`python -m stacktagger.api.main`) lance uvicorn sur `host:port`. Au démarrage, `TaggingService.from_config` charge chaque modèle de `serving.yaml` par `registry.load_model`. Un modèle qui ne se charge pas (non entraîné, extra `dl` absent, artefact corrompu) passe en **Mode dégradé** : le service démarre avec les autres et la raison apparaît dans `/health`. L'index de similarité est chargé avec l'encodeur du `minilm_linear` chargé.
+`make serve` (`python -m stacktagger.api.main`) lance uvicorn sur `host:port`. Au démarrage, `TaggingService.from_config` charge chaque modèle de `serving.yaml` par `registry.load_model`. Un modèle qui ne se charge pas (non entraîné, extra `dl` absent, artefact corrompu) passe en **Mode dégradé** : le service démarre avec les autres et la raison apparaît dans `/health`. Côté client (`/health`, `detail` des 404/503), cette raison est courte et stable (`artefact introuvable`, `dépendance manquante (extra dl)`, `échec du chargement` ; pour `/similar` : `minilm_linear non chargé`, `index de similarité introuvable`, `index de similarité indisponible`, `index construit avec un autre encodeur`) : jamais de message d'exception ni de chemin. L'erreur complète (type, message, chemins) part dans les logs (WARNING). L'index de similarité est chargé avec l'encodeur du `minilm_linear` chargé.
 
 | Route | Réponse |
 |---|---|
