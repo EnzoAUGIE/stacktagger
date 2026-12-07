@@ -12,8 +12,8 @@ setup: ## Installe les dépendances (dl, app, dev) et vérifie l'architecture
 setup-extra: ## Installe aussi l'extra « extra » (BERTopic, ONNX)
 	uv sync --extra dl --extra app --extra dev --extra extra
 
-data: ## Construit data/processed/ (T02)
-	@echo "Pas encore implémenté (T02)"; exit 1
+data: ## Construit data/processed/ (dataset, labels, splits)
+	uv run python -m stacktagger.data.make_dataset
 
 train-baseline: ## Entraîne naive, tfidf_linear, minilm_linear (T03)
 	@echo "Pas encore implémenté (T03)"; exit 1
