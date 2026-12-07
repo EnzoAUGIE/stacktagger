@@ -78,3 +78,15 @@ def test_labels_thresholds_with_inconsistent_lengths_raises(tmp_path):
     )
     with pytest.raises(ValueError, match="Inconsistent"):
         load_labels_and_thresholds(tmp_path)
+
+
+def test_check_labels_aligned_accepts_identical_labels_and_reports_differences():
+    from stacktagger.models.base import check_labels_aligned
+
+    check_labels_aligned(["a", "b"], ["a", "b"])
+    with pytest.raises(ValueError, match=r"'b'.*'c'|'c'.*'b'"):
+        check_labels_aligned(["a", "b"], ["a", "c"])
+    with pytest.raises(ValueError, match="order"):
+        check_labels_aligned(["a", "b"], ["b", "a"])
+    with pytest.raises(ValueError, match="2 labels.*3"):
+        check_labels_aligned(["a", "b"], ["a", "b", "c"])

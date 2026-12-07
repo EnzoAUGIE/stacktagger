@@ -138,3 +138,12 @@ def test_main_split_option_overrides_config(trained_project):
 def test_main_explicit_model_that_is_not_trained_fails(trained_project, caplog):
     assert main(["--model", "naive"]) != 0
     assert "make train-baseline" in caplog.text
+
+
+def test_evaluate_model_rejects_model_whose_labels_differ_from_the_data(
+    tmp_project, keyword_data, tmp_path
+):
+    # Same length, different order: columns of predict_proba would be silently misaligned.
+    model = KeywordModel(["python", "c#", "java"], {}, 0)
+    with pytest.raises(ValueError, match="labels"):
+        evaluate_model(model, keyword_data, tmp_project, tmp_path / "models" / "keyword")

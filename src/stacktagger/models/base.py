@@ -46,6 +46,33 @@ def predict_tags(model: TagModel, texts: list[str]) -> np.ndarray:
     return apply_thresholds(model.predict_proba(texts), model.thresholds)
 
 
+def check_labels_aligned(model_labels: list[str], data_labels: list[str]) -> None:
+    """Ensure a model's label columns match the dataset's ones (same tags, same order).
+
+    Raises:
+        ValueError: with an explicit message if the lengths or the labels differ, e.g. when a
+            model was trained before ``data/processed/`` was regenerated.
+    """
+    model_labels, data_labels = list(model_labels), list(data_labels)
+    if model_labels == data_labels:
+        return
+    if len(model_labels) != len(data_labels):
+        raise ValueError(
+            f"Model has {len(model_labels)} labels but the data has {len(data_labels)}; "
+            "retrain the model after regenerating data/processed/."
+        )
+    if set(model_labels) == set(data_labels):
+        raise ValueError(
+            "Model and data labels are the same tags in a different order; "
+            "retrain the model after regenerating data/processed/."
+        )
+    diff = sorted(set(model_labels) ^ set(data_labels))
+    raise ValueError(
+        f"Model labels differ from the data labels (differing tags: {diff}); "
+        "retrain the model after regenerating data/processed/."
+    )
+
+
 def save_labels_and_thresholds(path: Path, labels: list[str], thresholds: np.ndarray) -> None:
     """Write ``labels_thresholds.json`` into the directory ``path`` (created if needed)."""
     if len(labels) != len(thresholds):

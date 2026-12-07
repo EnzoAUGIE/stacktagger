@@ -24,7 +24,7 @@ from stacktagger.metrics import (
     classification_metrics,
     ranking_metrics,
 )
-from stacktagger.models.base import TagModel
+from stacktagger.models.base import TagModel, check_labels_aligned
 from stacktagger.models.registry import (
     ModelUnavailableError,
     UnknownModelError,
@@ -88,6 +88,7 @@ def evaluate_model(
     split: str | None = None,
 ) -> dict[str, Any]:
     """Evaluate ``model`` on ``data`` (thresholds come from the model, never re-tuned here)."""
+    check_labels_aligned(model.labels, data.labels)
     scores = model.predict_proba(data.titles)
     Y_pred = apply_thresholds(scores, model.thresholds)
     classification = classification_metrics(data.Y, Y_pred, data.labels)
