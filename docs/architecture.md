@@ -1,0 +1,269 @@
+# Architecture — StackTagger (fondations T00 à T03)
+
+> Ce document fixe les **interfaces** que partagent tous les lots. Le PRD dit *quoi* faire, les ADR (`docs/adr/`) disent *pourquoi*, et le vocabulaire est celui de `CONTEXT.md`. Toute modification d'une interface décrite ici doit être signalée dans le plan du lot concerné.
+
+## 1. Flux
+
+```
+data/raw/stackoverflow_posts.csv  (format long, 9 999 lignes)
+        │  data.load.load_raw            keep_default_na=False
+        ▼
+data.preprocess.to_wide            1 ligne par question (4 609), tags triés par tag_position, titre nettoyé
+        │  data.preprocess.select_top_labels(top_k=30)  → espace de labels (ordre figé)
+        │  data.preprocess.add_labels                    → colonne `labels` (éventuellement vide)
+        ▼
+data.split.stratified_split        sur les 3 573 questions étiquetées uniquement
+        ▼
+data/processed/{dataset.parquet, labels.json, splits.json}     (data.make_dataset.main)
+        │  data.load.load_split(cfg, "train"|"val"|"test") → SplitData
+        ▼
+train.main  ──registry.create_model──▶ TagModel.fit(train, val) ─▶ models/<name>/ (+ train_meta.json) ─▶ MLflow
+        ▼
+evaluate.main ──registry.load_model──▶ predict_proba(test) ─▶ metrics.* ─▶ reports/metrics/<name>.json ─▶ MLflow
+```
+
+## 2. Configuration (`configs/config.yaml`, `stacktagger.config`)
+
+- `load_config(path: Path | None = None) -> Config`. Le chemin vient, par ordre de priorité, de l'argument, de la variable `STACKTAGGER_CONFIG`, puis de `<racine>/configs/config.yaml`.
+- `Config` est un modèle **Pydantic v2 figé** (`frozen=True`, `extra="forbid"` sur les sections typées). Les sections partagées sont typées et validées : la somme des ratios du split vaut 1 (à 1e-9 près), `top_k` ≥ 1, et `grid_start < grid_stop`.
+- **Les chemins relatifs sont résolus en chemins absolus par rapport à la racine du projet**, c'est-à-dire le parent du dossier qui contient le fichier de config. Un test peut donc fabriquer un projet complet dans `tmp_path` en écrivant `tmp_path/configs/config.yaml`. `Config.root` expose cette racine.
+- `models` est un `dict[str, dict[str, Any]]` **non typé** : chaque modèle valide sa propre section. Les lots B et C n'ont ainsi pas à toucher `config.py`.
+- `set_global_seed(seed)` fixe `random`, `numpy`, `PYTHONHASHSEED` et, si torch est importable, `torch` (import paresseux dans la fonction). `setup_logging(level="INFO")` configure le logging des `main()`.
+
+Fichier de référence complet (les valeurs viennent du PRD et de l'EDA) :
+
+```yaml
+seed: 42
+
+paths:
+  raw_csv: data/raw/stackoverflow_posts.csv
+  dataset: data/processed/dataset.parquet
+  labels: data/processed/labels.json
+  splits: data/processed/splits.json
+  embeddings: data/processed/embeddings.npy      # cache MiniLM (T06, T09)
+  models_dir: models                             # models/<name>/
+  metrics_dir: reports/metrics                   # <name>.json
+  figures_dir: reports/figures
+  comparison_report: reports/comparison.md
+  mlruns: mlruns
+
+labels:
+  top_k: 30
+
+split:
+  train: 0.70
+  val: 0.15
+  test: 0.15
+
+thresholds:
+  grid_start: 0.05
+  grid_stop: 0.95
+  grid_step: 0.01
+  default: 0.5
+
+evaluation:
+  split: test
+  bootstrap:
+    n_resamples: 1000
+    confidence: 0.95
+  latency:
+    n_warmup: 5
+    n_runs: 100
+    batch_size: 32
+
+regression:
+  min_val_micro_f1: 0.58            # seuil de non-régression de M1 (test @slow, T13)
+
+mlflow:
+  enabled: true
+  experiment: stacktagger           # backend : dossier paths.mlruns (URI file: construite par tracking.py)
+
+search:
+  encoder: sentence-transformers/all-MiniLM-L6-v2
+  k: 5
+  batch_size: 64
+
+models:
+  naive:
+    keyword_rule: true              # tag name found in title -> score 1.0
+    keyword_score: 1.0
+  tfidf_linear:
+    lowercase: true
+    word:
+      ngram_range: [1, 2]
+      sublinear_tf: true
+      min_df: 1
+    char:
+      analyzer: char_wb
+      ngram_range: [2, 5]
+      min_df: 2
+      sublinear_tf: true
+    search:                          # hyperparameter search on val, small budget
+      classifiers: [logreg, linear_svc_calibrated]
+      C: [0.3, 1.0, 3.0, 10.0, 30.0]
+    class_weight: balanced
+    max_iter: 2000
+    n_jobs: -1
+    top_features: 20                 # explainability export (T05)
+  minilm_linear:
+    encoder: sentence-transformers/all-MiniLM-L6-v2
+    batch_size: 64
+    normalize_embeddings: true
+    search:
+      C: [0.3, 1.0, 3.0, 10.0]
+    class_weight: balanced
+    max_iter: 2000
+  distilbert:
+    pretrained: distilbert-base-uncased
+    max_length: 48
+    learning_rate: 5.0e-5
+    batch_size: 32
+    eval_batch_size: 64
+    max_epochs: 10
+    early_stopping_patience: 2      # on val micro-F1
+    warmup_ratio: 0.1
+    weight_decay: 0.01
+    use_pos_weight: false
+    seeds: [42, 43, 44]
+    device: auto                     # auto = cuda -> mps -> cpu
+```
+
+## 3. Artefacts de données (`data/processed/`, gitignoré)
+
+| Fichier | Contenu |
+|---|---|
+| `dataset.parquet` | **Les 4 609 questions** : `post_id` (int64), `title` (str, nettoyé), `tags` (list[str], tous les tags ordonnés par `tag_position`, `null` compris), `labels` (list[str], tags du Top-30 dans l'ordre de l'espace de labels, éventuellement vide). Le garder entier permet à l'index de similarité (T09) de le réutiliser. |
+| `labels.json` | `{"top_k": 30, "labels": [...30 tags ordonnés...], "counts": {"c#": 505, ...}}` |
+| `splits.json` | `{"seed": 42, "ratios": {"train": 0.7, "val": 0.15, "test": 0.15}, "train": [post_id...], "val": [...], "test": [...]}`. Les ids sont triés, et l'union des trois listes fait exactement les 3 573 questions étiquetées. |
+
+`data.load.load_split(cfg, name) -> SplitData` est **la seule porte d'entrée des modèles vers les données** :
+
+```python
+@dataclass(frozen=True)
+class SplitData:
+    post_ids: np.ndarray  # (n,) int64
+    titles: list[str]  # cleaned titles, NOT lowercased
+    Y: np.ndarray  # (n, n_labels) int8 (0/1), columns in `labels` order
+    labels: list[str]  # label space, same order as labels.json
+```
+
+Si un fichier de `data/processed/` manque, une `FileNotFoundError` explicite invite à lancer `make data`. Un nom de part inconnu lève une `ValueError`.
+
+## 4. Contrat `TagModel` (`stacktagger.models.base`)
+
+```python
+@runtime_checkable
+class TagModel(Protocol):
+    name: str  # registry key, e.g. "tfidf_linear"
+    labels: list[str]  # ordered label space (== labels.json)
+    thresholds: np.ndarray  # (n_labels,) float, tuned on val
+
+    def fit(
+        self, X_train: list[str], Y_train: np.ndarray, X_val: list[str], Y_val: np.ndarray
+    ) -> "TagModel": ...
+    def predict_proba(self, texts: list[str]) -> np.ndarray: ...  # (n, n_labels), float in [0, 1]
+    def save(self, path: Path) -> None: ...  # path = models/<name>/ directory
+    @classmethod
+    def load(cls, path: Path) -> "TagModel": ...
+```
+
+Invariants que doit respecter **toute** implémentation :
+
+1. **Constructeur** : `__init__(self, labels: list[str], params: dict[str, Any], seed: int)`. `params` est la section `models.<name>` de la config. Le registre ne connaît que cette signature.
+2. `fit` apprend sur Train, règle tout (hyperparamètres, arrêt anticipé, **seuils par tag** via `metrics.optimize_thresholds`) **sur Val uniquement**, puis retourne `self`.
+3. `predict_proba([])` renvoie un tableau de forme `(0, n_labels)`. Les colonnes suivent l'ordre de `labels`.
+4. `save` écrit **dans le dossier** `path` (en le créant au besoin) tout ce qu'il faut pour `load` : poids, `labels`, `thresholds`. Après un aller-retour `save`/`load`, `predict_proba` renvoie les mêmes valeurs (à `1e-6` près).
+5. `load` charge sur CPU par défaut. Il n'a pas besoin de la config.
+6. Le module d'un modèle n'importe ses dépendances lourdes (torch, transformers, sentence-transformers) **qu'au niveau du module de ce modèle**, jamais depuis `base.py`, `registry.py`, `metrics.py`, `train.py` ou `evaluate.py`.
+
+Fonctions associées dans `base.py` :
+- `predict_tags(model, texts) -> np.ndarray` (0/1, règle `score >= seuil`). Il n'y a **pas de repli « au moins un tag »** (ADR 0004).
+- `save_labels_and_thresholds(path, labels, thresholds)` et `load_labels_and_thresholds(path)`, qui lisent et écrivent `labels_thresholds.json`. Tous les modèles s'en servent, ce qui garantit un format identique et un contrôle de cohérence (même longueur, mêmes labels que `labels.json`).
+
+## 5. Registre (`stacktagger.models.registry`)
+
+```python
+MODEL_REGISTRY: dict[str, str] = {
+    "naive":         "stacktagger.models.naive:NaiveModel",
+    "tfidf_linear":  "stacktagger.models.tfidf_linear:TfidfLinearModel",
+    "minilm_linear": "stacktagger.models.minilm_linear:MiniLMLinearModel",
+    "distilbert":    "stacktagger.models.distilbert:DistilBertModel",
+}
+
+def available_models() -> list[str]                       # registry keys, declaration order
+def get_model_class(name: str) -> type[TagModel]          # importlib, lazily
+def create_model(name: str, cfg: Config, labels: list[str]) -> TagModel
+def load_model(name: str, cfg: Config) -> TagModel        # from cfg.paths.models_dir / name
+```
+
+Modes d'erreur :
+- nom inconnu → `UnknownModelError` (sous-classe de `KeyError`), dont le message liste les noms valides ;
+- module absent (pas encore implémenté) ou dépendance manquante (extra `dl` non installé) → `ModelUnavailableError` (sous-classe de `ImportError`), avec un message qui cite le module et la commande `uv sync --extra dl` ;
+- `load_model` sur un dossier absent → `FileNotFoundError`, avec un message qui invite à lancer `make train-baseline` ou `make train-bert`.
+
+Les lots B et C ne font que **créer** `models/<leur_modèle>.py` à l'emplacement exact déclaré ci-dessus, avec le nom de classe déclaré. Ils ne modifient ni `registry.py` ni `config.yaml`.
+
+## 6. Utilitaires partagés créés dès T03 (pour éviter les conflits entre lots)
+
+- `stacktagger.device.get_device(preference: str = "auto") -> str` : en mode `auto`, renvoie `"cuda"`, puis `"mps"`, puis `"cpu"` selon ce qui est disponible, avec un import paresseux de torch. Renvoie `"cpu"` si torch est absent. Une valeur explicite (`"cpu"`, `"mps"`, `"cuda"`) est renvoyée telle quelle.
+- `stacktagger.tracking.mlflow_run(cfg, run_name, tags=None)` : context manager qui configure l'URI (`file:` + chemin absolu de `paths.mlruns`) et l'expérience, puis renvoie le run actif. Si `cfg.mlflow.enabled` est faux, c'est un no-op qui renvoie `None`. `log_params(run, dict)` et `log_metrics(run, dict)` aplatissent les dictionnaires imbriqués (`val.micro_f1`), ignorent les valeurs non numériques et tolèrent `run is None`.
+
+## 7. Dossier d'un modèle entraîné (`models/<name>/`, gitignoré)
+
+- Fichiers propres au modèle, écrits par `save`, dont `labels_thresholds.json`.
+- `train_meta.json`, écrit par `train.py` : `{"model", "trained_at" (ISO 8601 UTC), "train_time_s", "train_device", "seed", "params", "n_train", "n_val", "val": {"classification": …, "ranking": …}, "mlflow_run_id"}`.
+
+## 8. Métriques (`stacktagger.metrics`, fonctions pures en NumPy)
+
+| Fonction | Définition |
+|---|---|
+| `apply_thresholds(scores, thresholds)` | `(scores >= thresholds).astype(int8)` |
+| `classification_metrics(Y_true, Y_pred, labels)` | `micro_f1`, `macro_f1`, `samples_f1`, `hamming_loss`, `per_tag_f1` (dict tag → F1). Sklearn avec `zero_division=0`. |
+| `precision_at_k(Y_true, scores, k)` | moyenne sur les questions de \|top-k ∩ vrais\| / k |
+| `recall_at_k(Y_true, scores, k)` | moyenne sur les questions de \|top-k ∩ vrais\| / \|vrais\| (les questions sans label sont ignorées) |
+| `ranking_metrics(Y_true, scores)` | `precision_at_1`, `precision_at_3`, `recall_at_3`, `lrap` (`label_ranking_average_precision_score`) |
+| `threshold_grid(cfg)` | grille croissante `[grid_start, grid_stop]` par pas de `grid_step`, **arrondie à 6 décimales** pour éviter les artefacts de `np.arange` |
+| `optimize_thresholds(Y_val, scores_val, grid, default)` | pour chaque tag, le **premier** seuil (le plus petit) de la grille qui maximise le F1 de ce tag. Si le tag n'a aucun positif ou si le meilleur F1 vaut 0, on prend `default`. |
+| `bootstrap_ci(Y_true, Y_pred, n_resamples, confidence, seed)` | rééchantillonne les questions avec remise (`np.random.default_rng(seed)`), calcule le micro-F1 et renvoie l'IC par percentiles `(low, high)` |
+
+Égalités de score dans le top-k : tri stable sur `-scores`, donc à score égal, c'est le label de plus petit indice qui passe devant.
+
+## 9. Schéma de `reports/metrics/<name>.json` (version 1)
+
+```json
+{
+  "schema_version": 1,
+  "model": "tfidf_linear",
+  "split": "test",
+  "generated_at": "2026-12-07T10:00:00Z",
+  "git_commit": "015fe10",
+  "n_samples": 536,
+  "labels": ["c#", "php", "..."],
+  "classification": {
+    "micro_f1": 0.0, "macro_f1": 0.0, "samples_f1": 0.0, "hamming_loss": 0.0,
+    "per_tag_f1": {"c#": 0.0, "...": 0.0}
+  },
+  "ranking": {"precision_at_1": 0.0, "precision_at_3": 0.0, "recall_at_3": 0.0, "lrap": 0.0},
+  "robustness": {"micro_f1_ci95": [0.0, 0.0], "n_resamples": 1000, "confidence": 0.95},
+  "ops": {
+    "latency_ms": {"single": {"p50": 0.0, "p95": 0.0}, "batch_32": {"p50": 0.0, "p95": 0.0}},
+    "latency_device": "cpu",
+    "model_size_mb": 0.0,
+    "train_time_s": 0.0,
+    "train_device": "cpu"
+  },
+  "thresholds": {"c#": 0.5, "...": 0.5},
+  "mlflow_run_id": null,
+  "extra": {}
+}
+```
+
+Les valeurs `0.0` et `536` sont de **purs exemples de type** : aucun de ces chiffres ne doit être recopié où que ce soit. Précisions :
+- `model_size_mb` est la taille totale du dossier `models/<name>/` en octets divisée par 1 000 000.
+- `latency_ms.single` mesure `predict_proba([titre])` et `batch_32` mesure `predict_proba` sur `batch_size` titres. On fait `n_warmup` appels d'échauffement, puis `n_runs` mesures avec `time.perf_counter`, sur des titres de la part évaluée.
+- `latency_device` vaut l'attribut `device` du modèle s'il existe, et `"cpu"` sinon.
+- `train_time_s` et `train_device` sont lus dans `train_meta.json`. Ils valent `null` si ce fichier est absent.
+- `git_commit` vaut `null` hors d'un dépôt git.
+- `extra` est libre (par exemple, la moyenne ± l'écart-type sur 3 seeds pour M2). Le rapport (T15) l'ignore s'il ne le connaît pas.
+
+Toute évolution incompatible du schéma incrémente `schema_version`. Le test `tests/unit/test_evaluate.py::test_metrics_json_schema` vérifie la présence de toutes ces clés.
