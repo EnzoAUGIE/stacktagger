@@ -55,3 +55,9 @@ def test_core_modules_import_without_torch_nor_transformers():
     )
     result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
+
+
+def test_wrong_class_name_raises_model_unavailable_not_attribute_error(monkeypatch):
+    monkeypatch.setitem(MODEL_REGISTRY, "typo", "stacktagger.models.base:NoSuchClass")
+    with pytest.raises(ModelUnavailableError, match="NoSuchClass"):
+        get_model_class("typo")

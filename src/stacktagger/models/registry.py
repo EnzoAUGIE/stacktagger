@@ -48,7 +48,13 @@ def get_model_class(name: str) -> type[TagModel]:
             f"Model {name!r} is unavailable: cannot import {module_name!r} ({exc}). "
             "It may not be implemented yet; deep learning models need `uv sync --extra dl`."
         ) from exc
-    return getattr(module, class_name)
+    try:
+        return getattr(module, class_name)
+    except AttributeError as exc:
+        raise ModelUnavailableError(
+            f"Model {name!r} is unavailable: module {module_name!r} was imported "
+            f"but has no class {class_name!r}."
+        ) from exc
 
 
 def create_model(name: str, cfg: Config, labels: list[str]) -> TagModel:
