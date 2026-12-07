@@ -1,0 +1,8 @@
+# Modèles servis par l'API (T10). Ordre = ordre de repli quand default_model n'est pas chargé.
+# Un modèle listé mais absent de models/ (ou sans l'extra dl) passe en mode dégradé.
+models: [minilm_linear, tfidf_linear, distilbert, naive]
+default_model: minilm_linear
+similarity: true                  # /similar : index de models/similarity_index (encodeur de minilm_linear)
+host: 0.0.0.0
+port: 8000
+log_level: INFO

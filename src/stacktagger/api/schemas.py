@@ -1,0 +1,87 @@
+"""Pydantic v2 request / response schemas of the API (PRD §8).
+
+The title bounds and the default number of suggested tags are part of the API contract, not
+hyperparameters, hence constants here.
+"""
+
+from __future__ import annotations
+
+from typing import Annotated
+
+from pydantic import BaseModel, Field, StringConstraints
+
+TITLE_MIN_LENGTH = 3
+TITLE_MAX_LENGTH = 300
+DEFAULT_TOP_K = 5
+
+Title = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True, min_length=TITLE_MIN_LENGTH, max_length=TITLE_MAX_LENGTH
+    ),
+]
+TopK = Annotated[int, Field(ge=1, description="Number of tags of the Suggestion.")]
+
+
+class PredictRequest(BaseModel):
+    title: Title
+    model: str | None = Field(
+        default=None, description="Registry name; the service default model when omitted."
+    )
+    top_k: TopK = DEFAULT_TOP_K
+
+
+class CompareRequest(BaseModel):
+    title: Title
+    top_k: TopK = DEFAULT_TOP_K
+
+
+class SimilarRequest(BaseModel):
+    title: Title
+    k: int | None = Field(
+        default=None, ge=1, description="Number of similar questions; search.k when omitted."
+    )
+
+
+class TagScore(BaseModel):
+    tag: str
+    score: float
+    above_threshold: bool
+
+
+class PredictResponse(BaseModel):
+    model: str
+    tags: list[TagScore]
+    latency_ms: float
+
+
+class CompareResponse(BaseModel):
+    predictions: list[PredictResponse]
+
+
+class SimilarQuestionOut(BaseModel):
+    post_id: int
+    title: str
+    tags: list[str]
+    score: float
+
+
+class SimilarResponse(BaseModel):
+    results: list[SimilarQuestionOut]
+    latency_ms: float
+
+
+class HealthResponse(BaseModel):
+    status: str = Field(description='"ok", or "degraded" when a served model is unavailable.')
+    default_model: str
+    models_loaded: list[str]
+    models_unavailable: dict[str, str]
+    similarity_available: bool
+
+
+class ModelInfo(BaseModel):
+    name: str
+    loaded: bool
+    version: str | None = Field(description="trained_at of train_meta.json.")
+    size_mb: float | None
+    test_metrics: dict[str, float | None] | None
