@@ -44,7 +44,7 @@ jobs:
       # tmp_path, sans extra dl ni téléchargement Hugging Face. Les autres tests @slow
       # (DistilBERT, MiniLM réel) restent locaux (make test-slow).
       - run: uv sync --locked --extra dev
-      - run: uv run pytest -q -m regression
+      - run: uv run pytest -q -m regression tests/integration/test_tfidf_linear_regression.py
 
 
   docker:
