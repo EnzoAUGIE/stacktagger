@@ -33,3 +33,6 @@ REVIEW.md
 .claude/logs/
 .claude/settings.local.json
 .agents/
+mlflow.db
+.env.*
+!.env.example
