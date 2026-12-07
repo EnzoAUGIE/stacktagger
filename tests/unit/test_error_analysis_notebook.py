@@ -106,3 +106,19 @@ def test_error_analysis_json_matches_the_test_reports(analysis):
         path = REPO_ROOT / "reports" / "metrics" / f"{model}.json"
         report = json.loads(path.read_text(encoding="utf-8"))
         assert analysis["n_questions"] == report["n_samples"]
+
+
+def test_every_insight_ends_with_what_to_conclude(analysis):
+    for insight in analysis["insights"]:
+        assert "À retenir" in insight["text"], insight["id"]
+
+
+def test_confusion_insight_defines_a_taken_for_b(analysis):
+    confusion = next(i for i in analysis["insights"] if i["id"] == "correlated-confusions")
+    assert "« A pris pour B »" in confusion["text"]
+
+
+def test_frequency_insight_reports_the_significance(analysis):
+    frequency = next(i for i in analysis["insights"] if i["id"] == "frequency-f1")
+    assert set(frequency["values"]["spearman_p"]) == set(analysis["models"])
+    assert "significative" in frequency["text"]
