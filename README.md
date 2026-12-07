@@ -2,5 +2,240 @@
 
 [![CI](https://github.com/EnzoAUGIE/stacktagger/actions/workflows/ci.yml/badge.svg)](https://github.com/EnzoAUGIE/stacktagger/actions/workflows/ci.yml)
 
-Recommandation multi-label de tags Stack Overflow à partir du titre d'une question.
-PoC du cours EPF « From PoC to Prod ». **En construction** : voir `docs/PRD.md`.
+Vous tapez le titre d'une question Stack Overflow, StackTagger vous suggère ses tags et retrouve les questions déjà posées qui lui ressemblent.
+Quatre modèles (une règle naïve, TF-IDF + linéaire, MiniLM + linéaire, DistilBERT fine-tuné) sont comparés sur le même Test, en qualité, latence, taille et coût.
+C'est le PoC du cours EPF « From PoC to Prod », industrialisé : MLflow, API FastAPI, démo Streamlit, Docker et CI GitHub Actions.
+
+## Démo
+
+| Suggérer des tags | Questions similaires | Comparaison des modèles |
+|---|---|---|
+| ![Onglet « Suggérer des tags »](docs/img/demo-tags.png) | ![Onglet « Questions similaires »](docs/img/demo-similaires.png) | ![Onglet « Comparaison des modèles »](docs/img/demo-comparaison.png) |
+
+## Démarrage rapide
+
+Prérequis : [uv](https://docs.astral.sh/uv/), `make` et `git`. Sur Mac Apple Silicon, uv installe un Python 3.11 arm64 natif (ADR 0003).
+
+```bash
+git clone https://github.com/EnzoAUGIE/stacktagger.git && cd stacktagger
+make setup            # dépendances (extras dl, app, dev)
+make data             # data/processed/ : dataset, Top-30, split unique
+make train-baseline   # entraîne naive, tfidf_linear et minilm_linear
+make test             # tests rapides
+```
+
+Lancer la démo ensuite :
+
+```bash
+make index            # index de similarité MiniLM (après make train-baseline)
+make serve            # API sur http://localhost:8000 (docs : /docs)
+make app              # démo Streamlit sur http://localhost:8501 (dans un 2e terminal)
+```
+
+`make train-bert` (DistilBERT : 811.8 s sur GPU Apple pour les 3 seeds) <!-- source: reports/comparison.md#test-results (Entraînement) --> est optionnel : sans lui, l'API sert les trois autres modèles et signale DistilBERT en Mode dégradé. Les rapports de `reports/` sont versionnés : l'onglet de comparaison fonctionne dès le clone. `make evaluate` les régénère (Test, une seule fois, voir plus bas) et `make help` liste toutes les cibles.
+
+**Docker, en une commande :**
+
+```bash
+docker compose up --build
+```
+
+L'API (:8000) et la démo (:8501) tournent dans deux conteneurs ; `models/` et `reports/` sont montés en lecture seule. Sans modèles entraînés, l'API démarre quand même, en Mode dégradé. Détails, profil MLflow et dépannage : [`docs/deployment.md`](docs/deployment.md).
+
+## Architecture
+
+```mermaid
+flowchart LR
+    csv[("data/raw/<br/>stackoverflow_posts.csv")] -->|make data| proc[("data/processed/<br/>Top-30 + split unique")]
+    proc -->|"make train-baseline / train-bert"| models["4 modèles<br/>M0 naive · M1 tfidf_linear<br/>M2 distilbert · M3 minilm_linear"]
+    models -->|make index| index[("index de similarité<br/>MiniLM")]
+    models -->|make evaluate| evaluate["evaluate + export_val<br/>+ report"]
+    evaluate --> reports[("reports/<br/>metrics/*.json<br/>comparison.md")]
+    models --> api["API FastAPI :8000<br/>/predict · /similar · /health"]
+    index --> api
+    reports --> api
+    api --> app["Démo Streamlit :8501"]
+    reports --> app
+    models -. runs .-> mlflow[("MLflow")]
+    evaluate -. runs .-> mlflow
+    subgraph ci["CI GitHub Actions (ci.yml)"]
+        lint["lint"]
+        test["test"]
+        regression["regression"]
+        docker["docker"]
+    end
+```
+
+La CI lance quatre jobs à chaque push : `lint` (ruff check et format), `test` (pytest et couverture, avec des modèles factices, sans torch), `regression` (réentraîne M1 depuis `data/raw/` et vérifie que son micro-F1 Val reste au-dessus du seuil de non-régression) et `docker` (construit les deux images, démarre l'API sans modèles et vérifie le Mode dégradé, l'arrêt propre et les logs JSON). Interfaces : [`docs/architecture.md`](docs/architecture.md). Décisions : [`docs/adr/`](docs/adr/). Vocabulaire : [`CONTEXT.md`](CONTEXT.md).
+
+## Données
+
+Un extrait de questions Stack Overflow de 2009 : le **titre** de chaque question et ses tags (`data/raw/stackoverflow_posts.csv`, versionné). Chiffres de l'EDA ([`docs/EDA_FINDINGS.md`](docs/EDA_FINDINGS.md), reproduits par [`notebooks/01_eda.ipynb`](notebooks/01_eda.ipynb)) :
+
+<!-- source: docs/EDA_FINDINGS.md#1, #2, #3 -->
+- 9 999 lignes au format long (une ligne par couple question-tag), soit **4 609 questions**.
+- Titres courts : 49,4 caractères et 8,1 mots en moyenne.
+- 682 tags distincts (681 sans le tag `null`, qui existe vraiment), avec une très longue traîne.
+- On ne prédit que le **Top-30** (ADR 0001) : il couvre 3 573 questions (77,5 %), avec 1,335 label par question en moyenne.
+- Fort déséquilibre : de 505 occurrences pour `c#` à 55 pour `apache-flex` et `actionscript-3`.
+- Un seul split stratifié multi-label au niveau de la question (ADR 0002), partagé par tous les modèles : 2504 questions de Train, 530 de Val, 539 de Test. <!-- source: reports/comparison.md#1 (n_train, n_val, n_test) -->
+
+| Fréquence des tags | Couverture selon le Top-K | Co-occurrences |
+|---|---|---|
+| ![Fréquence des tags](reports/figures/eda_tag_frequency.png) | ![Couverture selon le Top-K](reports/figures/eda_topk_coverage.png) | ![Co-occurrences des tags](reports/figures/eda_cooccurrence_heatmap.png) |
+
+## Les 4 modèles
+
+Tous implémentent le même contrat (`TagModel`) et règlent un seuil par tag sur la Val (ADR 0004).
+
+| | Modèle | En une ligne | Model card |
+|---|---|---|---|
+| M0 | `naive` | Plancher : fréquence du tag dans le Train, portée à 1 si son nom apparaît dans le titre. | [naive](docs/model_cards/naive.md) |
+| M1 | `tfidf_linear` | Baseline Data Science : TF-IDF mots + n-grammes de caractères, tête linéaire one-vs-rest. **Repli** en production. | [tfidf_linear](docs/model_cards/tfidf_linear.md) |
+| M2 | `distilbert` | Deep Learning : `distilbert-base-uncased` fine-tuné en multi-label, 3 seeds, meilleure seed servie. | [distilbert](docs/model_cards/distilbert.md) |
+| M3 | `minilm_linear` | Embeddings MiniLM figés + régression logistique. **Recommandé** en production. | [minilm_linear](docs/model_cards/minilm_linear.md) |
+
+## Résultats sur le Test
+
+Bloc recopié à l'identique de [`reports/comparison.md`](reports/comparison.md), généré par `make report` depuis `reports/metrics/*.json` (aucun chiffre écrit à la main) :
+
+<!-- BEGIN:test-results -->
+| Modèle | micro-F1 [IC95] | macro-F1 | samples-F1 | Hamming | P@1 | P@3 | R@3 | LRAP | Latence 1 titre p50 / p95 (ms) | Latence batch 32 p50 (ms) | Taille (Mo) | Entraînement (s, device) |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| M1 tfidf_linear (repli) | **0.621** [0.590, 0.655] | **0.613** | 0.551 | 0.030 | 0.662 | 0.317 | 0.725 | 0.714 | 42.5 / 47 | 45.2 | 41.5 | 9.7 (cpu) |
+| M3 minilm_linear (recommandé) | 0.616 [0.589, 0.644] | 0.601 | 0.570 | 0.037 | **0.698** | **0.353** | **0.807** | **0.768** | 5.55 / 6.13 | 34.1 | 91.9 | 0.5 (mps:0) |
+| M2 distilbert | 0.589 [0.555, 0.625] | 0.576 | **0.577** | 0.035 | 0.677 | 0.320 | 0.731 | 0.716 | 11 / 12.5 | 108 | 269 | 811.8 (mps) |
+| M0 naive | 0.548 [0.512, 0.585] | 0.517 | 0.435 | **0.029** | 0.547 | 0.250 | 0.594 | 0.574 | **0.0181** / 0.0359 | **0.62** | **0.00342** | 0.0 (cpu) |
+
+n = 539 questions de Test ; IC95 bootstrap (1000 tirages) ; latences mesurées sur `cpu`. En gras : meilleure valeur de chaque colonne (la plus basse pour Hamming, latences et taille). Trié par micro-F1 décroissant.
+
+Le Hamming loss le plus bas est celui de M0 naive, qui n'a pas le meilleur micro-F1 : sur 30 tags, la plupart des cases valent 0, si bien qu'un modèle qui prédit peu de tags obtient un Hamming bas. Cette métrique ne départage pas les modèles.
+<!-- END:test-results -->
+
+![micro-F1 et macro-F1 Test, IC95](reports/figures/comparison_f1_bars.png)
+
+Autres figures : [F1 par tag](reports/figures/comparison_per_tag_f1.png), [qualité vs latence](reports/figures/comparison_quality_latency.png), [courbes d'entraînement de DistilBERT](reports/figures/distilbert_training_curves.png).
+
+**DistilBERT n'atteint pas l'objectif du PRD** (M1 + 0,03 en micro-F1 Test) : 0.589 contre 0.621 pour M1. <!-- source: reports/comparison.md#test-results --> Pistes d'explication, non démontrées : un Train de 2504 titres seulement, des titres très courts (8,1 mots en moyenne) et l'écart Val − Test le plus fort des 4 modèles (section suivante). <!-- source: reports/comparison.md#1 ; docs/EDA_FINDINGS.md#2 -->
+
+### Val contre Test : la malédiction du gagnant
+
+Chaque modèle a été réglé sur la Val (seuils, hyperparamètres, arrêt anticipé) : ses scores de Val sont donc optimistes, et la Val n'est pas un argument de comparaison. Ce que montre le rapport ([`reports/comparison.md`](reports/comparison.md), §3) : <!-- source: reports/comparison.md#val-test -->
+
+- M0 `naive` ne fait aucune recherche d'hyperparamètres : son écart Val − Test de -0.023 (il est meilleur sur le Test) donne l'ordre de grandeur du bruit d'échantillonnage entre Val et Test : |écart M0| = 0.023.
+- M1 `tfidf_linear` : écart +0.020, du même ordre que ce bruit.
+- M3 `minilm_linear` (+0.038) et surtout M2 `distilbert` (+0.055) le dépassent. Le meilleur micro-F1 Val (M3, 0.654) n'est pas le meilleur sur le Test (M1, 0.621).
+- Le rapport le signale explicitement : l'ordre des écarts **ne suit pas** l'ordre du nombre de configurations comparées sur la Val (1 pour M0, 4 pour M3, 10 pour M1, 46 pour M2). Le nombre de choix faits sur la Val n'explique donc pas seul ces écarts. Un seul tirage Val/Test donne un ordre de grandeur, pas un test.
+
+## Recommandation de mise en production
+
+**`minilm_linear` en production, `tfidf_linear` en repli** (`configs/serving.yaml`). Le critère a été fixé par Enzo et consigné dans l'[ADR 0005](docs/adr/0005-critere-de-recommandation-de-mise-en-prod.md) : on argumente sur le **Test seul** ; si le micro-F1 est statistiquement à égalité (IC95 qui se recouvrent), on départage par les métriques de classement liées à l'usage (suggérer 3 tags : P@1, puis R@3), puis par la latence ; la taille est un compromis assumé. Chiffres repris du bloc `recommendation` de [`reports/comparison.md`](reports/comparison.md) (§8) : <!-- source: reports/comparison.md#recommendation -->
+
+- **Qualité** : statistiquement à égalité. Les IC95 du micro-F1 se recouvrent ([0.589, 0.644] pour minilm_linear, [0.590, 0.655] pour tfidf_linear). **tfidf_linear est légèrement devant en micro-F1** (0.621 contre 0.616, écart 0.005) et en macro-F1 (0.613 contre 0.601) : on le dit, mais cet écart n'est pas significatif.
+- **Classement** (ce que voit l'utilisateur) : P@1 0.698 contre 0.662, R@3 0.807 contre 0.725, à l'avantage de minilm_linear. Le premier tag suggéré est plus souvent juste, et les 3 premiers couvrent davantage les vrais tags.
+- **Latence** : minilm_linear est ×7.7 plus rapide en p50 sur 1 titre (5.55 ms contre 42.5 ms, sur CPU).
+- **Taille** : minilm_linear est ×2.2 plus volumineux (91.9 Mo contre 41.5 Mo), dont 91.8 Mo pour l'encodeur pré-entraîné embarqué. C'est le compromis assumé.
+- **Coût** (qualitatif) : les deux tournent sur CPU, sans GPU, dans la même image Docker. minilm_linear dépend d'un encodeur pré-entraîné à embarquer et à suivre ; tfidf_linear n'a besoin que de scikit-learn et s'entraîne en 9.7 s sur CPU, ce qui en fait un bon repli. DistilBERT coûte le plus cher (269 Mo, 811.8 s d'entraînement sur GPU Apple pour les 3 seeds, 108 ms pour un batch de 32 sur CPU) pour un micro-F1 Test plus bas. <!-- source: reports/comparison.md#test-results -->
+
+## Enseignements de l'analyse d'erreurs
+
+Bloc recopié à l'identique de [`reports/comparison.md`](reports/comparison.md), rédigé par le code du notebook [`notebooks/02_error_analysis.ipynb`](notebooks/02_error_analysis.ipynb) (`make error-analysis`), qui relit les modèles sauvegardés et le Test en lecture seule :
+
+<!-- BEGIN:error-analysis -->
+- Prédictions vides : naive ne propose aucun tag pour 48.1 % des questions du Test, distilbert pour 11.5 %. Toutes les questions du Test portent au moins un tag du Top-30 : chaque prédiction vide est donc un oubli. Sur ces questions, prendre le 1er tag du classement donnerait un tag juste dans 21.0 % des cas pour distilbert (15.1 % pour naive).
+- minilm_linear et distilbert prédisent des ensembles de tags différents pour 358 questions sur 539. Ensemble exact : les deux justes sur 109, seulement minilm_linear sur 55, seulement distilbert sur 106, aucun des deux sur 269 (exactitude de l'ensemble : 30.4 % pour minilm_linear, 39.9 % pour distilbert).
+- Confusion corrélée la plus fréquente : minilm_linear prend « php » pour « sql » sur 6 questions (8.5 % du support de « php »). Sur l'ensemble des groupes corrélés, ces confusions concernent 30 cas pour minilm_linear et 12 pour naive.
+- Dans le Top-30, la corrélation de Spearman entre la fréquence d'un tag dans le Train et son F1 Test vaut au plus 0.21 en valeur absolue (minilm_linear) ; elle est comprise entre 0.03 et 0.06 pour les autres modèles.
+- Les n-grammes de caractères représentent en moyenne 51.7 % des 20 features de plus fort poids de tfidf_linear par tag (exemples : c# → 'c:c#', .net → 'c: .n', asp.net → 'c:asp').
+
+Contrôle : micro-F1 recalculés depuis les modèles sauvegardés identiques aux rapports de Test pour 4 modèles sur 4 (539 questions, lecture seule, aucun réglage).
+<!-- END:error-analysis -->
+
+## Comment le projet a été construit
+
+**Une équipe d'agents Claude Code** ([claude-dev-squad](PROMPT_LANCEMENT.md)), pilotée par Enzo. Rôles permanents (`.claude/agents/`) : **chef de projet** (propose la composition de l'équipe, `TEAM.md`), **architecte** (plan découpé en tâches, `PLAN.md`), **développeur** (un commit par tâche), **testeur** (`TEST_REPORT.md`, `STATUT: VERT/ROUGE`) et **relecteur** (`REVIEW.md`, `VERDICT: APPROUVE/CHANGEMENTS`), plus des rôles ad hoc selon la phase, comme le documentaliste qui a écrit ce README.
+
+**Workflow** : 1 ticket = 1 GitHub Issue (T00–T20, issues #1 à #21) → 1 branche `feat/…` → tests (VERT) → revue (APPROUVE) → **merge humain** `git merge --no-ff` par Enzo, avec `Closes #n`. Les agents committent en local et ne poussent jamais. Les points non bloquants des revues sont consignés dans les issues #22 et #25.
+
+**Décisions humaines clés**
+
+- **Le Test est évalué une seule fois, sans aucun réglage ensuite.** Les 4 rapports de Test ont été produits par une évaluation finale unique (62f1453). Une seconde passe de `make evaluate` (6a9eef1), nécessaire après avoir embarqué l'encodeur MiniLM dans l'artefact, a redonné exactement les mêmes métriques de qualité (seules la taille et les latences ont changé). L'analyse d'erreurs (T16) relit les mêmes prédictions sans rien modifier, et vérifie que les micro-F1 recalculés sont identiques aux rapports pour les 4 modèles.
+- **Un budget de 2 expériences DistilBERT** au-delà de la configuration initiale, soit 3 configurations au total ([issue #8](https://github.com/EnzoAUGIE/stacktagger/issues/8)).
+- **Le critère de choix entre ces configurations, fixé à l'avance** : la moyenne du micro-F1 Val sur 3 seeds, pas la meilleure seed. La configuration retenue (25 epochs, patience 3) a la meilleure moyenne (0.6406), alors que la meilleure seed isolée (0.6500) appartient à une autre configuration. <!-- source: reports/distilbert_experiments.json#configs -->
+- **Le critère de mise en production** de l'[ADR 0005](docs/adr/0005-critere-de-recommandation-de-mise-en-prod.md) : Test seul, égalité statistique départagée par le classement puis la latence.
+
+**Bugs réels attrapés en route** (par les tests, la revue ou une exécution réelle), chacun corrigé avec le test qui l'aurait détecté :
+
+| Bug | Preuve |
+|---|---|
+| Le motif non ancré `models/` du `.gitignore` ignorait aussi `src/stacktagger/models/` : `__init__.py`, `base.py` et `registry.py` n'étaient dans aucun commit. Ajout d'un test d'hygiène (`git check-ignore` sur `src/` et `tests/`). | 69e5ce9 |
+| `make train-baseline` échouait avec MLflow activé : les F1 par tag devenaient des noms de métriques invalides (`val.classification.per_tag_f1.c#`). Premier correctif dans `train.py` (artefact JSON, noms assainis), mais il était incomplet : `evaluate.py` journalisait encore une métrique par tag sous un nom renommé (`c_plus_plus`), corrigé ensuite. | [#24](https://github.com/EnzoAUGIE/stacktagger/issues/24), fca8db9 puis 5ea2a04 |
+| DistilBERT sur GPU Apple : la conversion en `float64` était évaluée côté MPS, qui ne gère pas ce type (`RuntimeError: Undefined type Double`). Conversion faite après le retour sur CPU. | eeab5db |
+| Test de l'index de similarité instable entre ARM et x86 : les scores rechargés étaient comparés à l'égalité stricte, alors qu'ils diffèrent de quelques ulps selon la bibliothèque BLAS. Comparaison avec une tolérance. | 306cdfb |
+| Logs uvicorn : lignes texte et access log en double avec l'événement JSON `request`. Après un premier correctif, le doublon revenait parce que le lifespan rétablissait la propagation de `uvicorn.access` ; il n'apparaissait qu'avec un vrai serveur uvicorn, et le test ajouté en démarre un. | 1598a81 puis c33eedd |
+| Démo : une `API_URL` mal formée (sans schéma, ou `http://`) affichait une trace Python au lieu d'un message. Toute erreur `requests` devient une erreur lisible. | 1165150 |
+| Job CI `regression` cassé : `pytest -m regression` collectait tous les fichiers de test, dont les tests Streamlit, alors que ce job n'installe pas l'extra `app`. Le job ne vise plus que le test de non-régression de M1. | 3772c82 |
+
+## Limites connues
+
+- **Données de 2009** : tags et vocabulaire de l'époque (`iphone`, `apache-flex`, `actionscript-3`) ; les technologies récentes sont absentes. Anglais seul.
+- **Top-30 seulement** : 1 036 questions sur 4 609 n'ont aucun de ces tags et sont exclues de l'entraînement et de l'évaluation (elles restent dans l'index de similarité). <!-- source: docs/adr/0001-espace-de-labels-top-30.md ; docs/EDA_FINDINGS.md#3 -->
+- **Titres seuls** : le corps des questions n'est pas utilisé.
+- **P@3 plafonné** : une question du Test porte en moyenne 1.343 labels ; même un classement parfait ne dépasse pas une P@3 de 0.443 sur ce Test. <!-- source: reports/comparison.md#7 -->
+- **Petit Test** : 539 questions. D'où des IC95 larges (micro-F1 de minilm_linear : [0.589, 0.644]) et des écarts entre modèles souvent non significatifs. <!-- source: reports/metrics/*.json#n_samples ; reports/comparison.md#test-results -->
+- **Recouvrement d'IC95 plutôt qu'un test apparié** : un bootstrap apparié (mêmes questions rééchantillonnées pour les deux modèles) serait plus juste.
+- **Titres journalisés en clair** : chaque Suggestion écrit le champ `title` dans les logs JSON de l'API.
+- **Code de sortie 143 à l'arrêt** (`docker stop`) : uvicorn relève le SIGTERM après un arrêt propre ; la CI accepte 0 ou 143, à condition que la ligne `Application shutdown complete` soit présente.
+- **Couverture** : `fail_under = 80` (`pyproject.toml`) fait échouer un `pytest --cov` lancé sur un seul fichier ; ajouter `--cov-fail-under=0` dans ce cas.
+- **Latence de tfidf_linear** (42.5 ms en p50) non expliquée : une hypothèse à vérifier est le coût de parallélisation de `n_jobs: -1` à chaque appel. <!-- source: reports/comparison.md#test-results -->
+
+Les points non bloquants relevés en revue sont suivis dans l'[issue #25](https://github.com/EnzoAUGIE/stacktagger/issues/25).
+
+## Feuille de route : PoC → MVP → Prod
+
+- **PoC (fait)** : 4 modèles comparés sur un même split, rapport généré depuis les JSON, recommandation argumentée.
+- **MVP** : l'API conteneurisée sert `minilm_linear` avec `tfidf_linear` en repli, logs JSON structurés ; **anonymisation des logs** (ne plus journaliser les titres en clair) ; correction de l'arrêt (code 0) ; repli « au moins un tag » à régler sur la Val, commun à tous les modèles (ADR 0004).
+- **Prod** :
+  - **model registry** MLflow pour versionner et promouvoir le modèle servi ;
+  - **monitoring de la latence et de la dérive** (distribution des scores, vocabulaire des titres) ;
+  - **boucle de feedback** : les tags corrigés par l'utilisateur alimentent le réentraînement ;
+  - **ONNX / INT8** pour réduire latence et taille (DistilBERT et encodeur MiniLM) ;
+  - **plus de tags** que le Top-30 et **le corps des questions** en entrée ;
+  - un bootstrap apparié pour comparer les modèles, et des données plus récentes que 2009.
+
+## Structure du dépôt
+
+```
+src/stacktagger/
+  config.py  device.py  metrics.py  tracking.py
+  train.py  evaluate.py  export_val.py  export_experiments.py  report.py
+  app_client.py  app_reports.py       logique testable de la démo
+  data/        load, preprocess (long → large), split (stratifié multi-label), make_dataset
+  models/      base (TagModel), context, registry, encoder, naive, tfidf_linear, minilm_linear, distilbert
+  search/      similarity (index MiniLM des titres)
+  api/         main, schemas, dependencies, logging (FastAPI)
+  export/      (stretch : export ONNX, pas encore implémenté)
+app/           streamlit_app.py
+configs/       config.yaml, serving.yaml
+data/raw/      stackoverflow_posts.csv (versionné) ; data/processed/ est gitignoré
+docs/          PRD.md, TICKETS.md, EDA_FINDINGS.md, architecture.md, deployment.md
+  adr/         décisions d'architecture (0001 à 0005)
+  model_cards/ une fiche par modèle
+  img/         captures de la démo
+notebooks/     01_eda, 02_error_analysis, colab_train_distilbert
+reports/       comparison.md, metrics/*.json, val_metrics.json, similarity.json,
+               error_analysis.json, distilbert_experiments.json, figures/ (versionnés)
+tests/         unit/, integration/, fixtures/ (mini CSV, modèles et API factices)
+docker/        api.Dockerfile, app.Dockerfile
+scripts/       bootstrap, création des issues, vérification DistilBERT
+docker-compose.yml  Makefile  pyproject.toml  uv.lock  .github/workflows/ci.yml
+CONTEXT.md     glossaire du domaine
+```
+
+`models/` (artefacts entraînés) et `mlruns/` sont gitignorés.
+
+## Crédits
+
+- **Données** : questions et tags issus de [Stack Overflow](https://stackoverflow.com), contenus publiés par leurs auteurs sous licence Creative Commons **CC BY-SA**.
+- **Modèles pré-entraînés** : [`sentence-transformers/all-MiniLM-L6-v2`](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2) et [`distilbert-base-uncased`](https://huggingface.co/distilbert-base-uncased) (Hugging Face).
+- Projet réalisé par Enzo pour le cours EPF « From PoC to Prod », avec une équipe d'agents Claude Code.
