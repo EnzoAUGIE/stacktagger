@@ -16,6 +16,7 @@ source drops its section and says what to run. ``python -m stacktagger.report``
 
 from __future__ import annotations
 
+import argparse
 import itertools
 import json
 import logging
@@ -28,7 +29,7 @@ from typing import Any
 import numpy as np
 
 from stacktagger.api.dependencies import load_serving_config
-from stacktagger.config import Config
+from stacktagger.config import Config, load_config, setup_logging
 from stacktagger.data.load import SPLIT_NAMES, load_split
 from stacktagger.export_experiments import EXPERIMENTS_ISSUE
 from stacktagger.metrics import precision_at_k_upper_bound
@@ -1425,3 +1426,34 @@ def make_figures(sources: ReportSources, figures_dir: Path) -> dict[str, Path]:
     if sources.history:
         figures["curves"] = _figure_curves(sources, figures_dir / FIGURES["curves"])
     return figures
+
+
+def write_report(cfg: Config) -> Path | None:
+    """Load the sources, write the figures then ``paths.comparison_report``; ``None`` if no
+    Test report exists (nothing written)."""
+    sources = load_sources(cfg)
+    if not sources.test:
+        logger.warning(
+            "no Test report under %s: %s left untouched (run make evaluate)",
+            cfg.paths.metrics_dir,
+            cfg.paths.comparison_report,
+        )
+        return None
+    figures = make_figures(sources, cfg.paths.figures_dir)
+    path = cfg.paths.comparison_report
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(render_markdown(sources, figures, path), encoding="utf-8")
+    logger.info("comparative report written to %s (%d figures)", path, len(figures))
+    return path
+
+
+def main(argv: list[str] | None = None) -> int:
+    """CLI entry point (``make report``)."""
+    argparse.ArgumentParser(description=__doc__.splitlines()[0]).parse_args(argv)
+    setup_logging()
+    write_report(load_config())
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
