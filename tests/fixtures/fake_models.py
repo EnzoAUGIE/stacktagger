@@ -8,6 +8,7 @@ from typing import Any
 import numpy as np
 
 from stacktagger.models.base import load_labels_and_thresholds, save_labels_and_thresholds
+from stacktagger.models.context import ModelContext
 
 
 class ConstantModel:
@@ -15,10 +16,18 @@ class ConstantModel:
 
     name = "constant"
 
-    def __init__(self, labels: list[str], params: dict[str, Any], seed: int) -> None:
+    def __init__(
+        self,
+        labels: list[str],
+        params: dict[str, Any],
+        seed: int,
+        *,
+        context: ModelContext | None = None,
+    ) -> None:
         self.labels = list(labels)
         self.params = params
         self.seed = seed
+        self.context = context
         self.thresholds = np.full(len(self.labels), params.get("default_threshold", 0.5))
         self.frequencies = np.zeros(len(self.labels))
 
@@ -50,10 +59,18 @@ class KeywordModel:
 
     name = "keyword"
 
-    def __init__(self, labels: list[str], params: dict[str, Any], seed: int) -> None:
+    def __init__(
+        self,
+        labels: list[str],
+        params: dict[str, Any],
+        seed: int,
+        *,
+        context: ModelContext | None = None,
+    ) -> None:
         self.labels = list(labels)
         self.params = params
         self.seed = seed
+        self.context = context
         self.thresholds = np.full(len(self.labels), params.get("default_threshold", 0.5))
 
     def fit(

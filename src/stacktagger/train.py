@@ -20,7 +20,7 @@ from stacktagger.models.registry import (
     UnknownModelError,
     create_model,
 )
-from stacktagger.tracking import log_metrics, log_params, mlflow_run
+from stacktagger.tracking import log_metrics, log_params, log_split_metrics, mlflow_run
 
 logger = logging.getLogger(__name__)
 
@@ -65,7 +65,8 @@ def train_model(name: str, cfg: Config) -> dict[str, Any]:
         }
         (model_dir / TRAIN_META_FILE).write_text(json.dumps(meta, indent=2), encoding="utf-8")
         log_params(run, {"seed": cfg.seed, **{f"model.{k}": v for k, v in meta["params"].items()}})
-        log_metrics(run, {"val": val_metrics, "train_time_s": train_time_s})
+        log_split_metrics(run, val_metrics, "val")
+        log_metrics(run, {"train_time_s": train_time_s})
 
     logger.info(
         "Trained %s in %.1fs: val micro_f1=%.4f, saved to %s",

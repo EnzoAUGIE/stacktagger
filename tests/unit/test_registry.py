@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 
 from stacktagger.models import registry
+from stacktagger.models.context import ModelContext
 from stacktagger.models.registry import (
     ModelUnavailableError,
     UnknownModelError,
@@ -59,6 +60,14 @@ def test_create_model_passes_labels_section_and_seed(monkeypatch, tmp_project):
     assert model.labels == ["a", "b"]
     assert model.params == tmp_project.models["naive"]
     assert model.seed == tmp_project.seed
+
+
+def test_create_model_passes_the_context_built_from_the_config(monkeypatch, tmp_project):
+    monkeypatch.setitem(
+        registry.MODEL_REGISTRY, "naive", "tests.fixtures.fake_models:ConstantModel"
+    )
+    model = create_model("naive", tmp_project, ["a", "b"])
+    assert model.context == ModelContext.from_config(tmp_project)
 
 
 def test_load_model_reads_from_models_dir(monkeypatch, tmp_project):

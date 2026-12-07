@@ -31,7 +31,7 @@ from stacktagger.models.registry import (
     available_models,
     load_model,
 )
-from stacktagger.tracking import log_metrics, mlflow_run
+from stacktagger.tracking import log_split_metrics, mlflow_run
 from stacktagger.train import TRAIN_META_FILE
 
 logger = logging.getLogger(__name__)
@@ -160,8 +160,11 @@ def main(argv: list[str] | None = None) -> int:
             result = evaluate_model(model, data, cfg, cfg.paths.models_dir / name, split)
             result["mlflow_run_id"] = run.info.run_id if run is not None else None
             write_metrics(result, cfg.paths.metrics_dir / f"{name}.json")
-            log_metrics(run, {split: {"classification": result["classification"]}})
-            log_metrics(run, {split: {"ranking": result["ranking"]}})
+            log_split_metrics(
+                run,
+                {"classification": result["classification"], "ranking": result["ranking"]},
+                split,
+            )
         logger.info(
             "Evaluated %s on %s: micro_f1=%.4f", name, split, result["classification"]["micro_f1"]
         )

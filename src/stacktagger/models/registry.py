@@ -9,6 +9,7 @@ import importlib
 
 from stacktagger.config import Config
 from stacktagger.models.base import TagModel
+from stacktagger.models.context import ModelContext
 
 MODEL_REGISTRY: dict[str, str] = {
     "naive": "stacktagger.models.naive:NaiveModel",
@@ -58,9 +59,16 @@ def get_model_class(name: str) -> type[TagModel]:
 
 
 def create_model(name: str, cfg: Config, labels: list[str]) -> TagModel:
-    """Instantiate ``name`` with its ``models.<name>`` config section and the global seed."""
+    """Instantiate ``name`` as ``cls(labels, params, seed, context=context)``.
+
+    ``params`` is the ``models.<name>`` config section, ``seed`` the global seed and
+    ``context`` a ``ModelContext`` built from ``cfg`` (threshold grid, dataset and
+    embeddings paths). Constructors must accept ``context`` as a keyword argument.
+    """
     cls = get_model_class(name)
-    return cls(labels, cfg.models[name], cfg.seed)  # type: ignore[call-arg]
+    context = ModelContext.from_config(cfg)
+    # The TagModel Protocol cannot declare __init__, so type checkers see `object.__init__` here.
+    return cls(labels, cfg.models[name], cfg.seed, context=context)  # type: ignore[call-arg]
 
 
 def load_model(name: str, cfg: Config) -> TagModel:
