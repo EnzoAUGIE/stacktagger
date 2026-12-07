@@ -23,7 +23,7 @@ from stacktagger.train import train_model
 
 FAKE = "tests.fixtures.fake_models:ConstantModel"
 VALID_METRIC_NAME = re.compile(r"^[A-Za-z0-9_\-./ ]+$")
-PER_TAG_ARTIFACT = "val_per_tag_f1.json"
+PER_TAG_ARTIFACT = "val_classification_per_tag_f1.json"
 
 
 def _real_model_or_skip(name: str) -> None:

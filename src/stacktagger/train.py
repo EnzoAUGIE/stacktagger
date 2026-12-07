@@ -20,29 +20,11 @@ from stacktagger.models.registry import (
     UnknownModelError,
     create_model,
 )
-from stacktagger.tracking import log_dict, log_metrics, log_params, mlflow_run
+from stacktagger.tracking import log_metrics, log_params, log_split_metrics, mlflow_run
 
 logger = logging.getLogger(__name__)
 
 TRAIN_META_FILE = "train_meta.json"
-PER_TAG_PREFIX = "per_tag_"
-
-
-def _log_val_metrics(run: Any, val_metrics: dict[str, Any], train_time_s: float) -> None:
-    """Log aggregates as MLflow metrics and each per-tag dict as ``val_<key>.json``.
-
-    Per-tag dictionaries (keys starting with ``per_tag_``) are indexed by tag names such as
-    ``c#``: they are stored whole as JSON artifacts so the original names are preserved.
-    """
-    aggregates: dict[str, Any] = {}
-    for group, values in val_metrics.items():
-        aggregates[group] = {}
-        for key, value in values.items():
-            if key.startswith(PER_TAG_PREFIX):
-                log_dict(run, value, f"val_{key}.json")
-            else:
-                aggregates[group][key] = value
-    log_metrics(run, {"val": aggregates, "train_time_s": train_time_s})
 
 
 def train_model(name: str, cfg: Config) -> dict[str, Any]:
@@ -83,7 +65,8 @@ def train_model(name: str, cfg: Config) -> dict[str, Any]:
         }
         (model_dir / TRAIN_META_FILE).write_text(json.dumps(meta, indent=2), encoding="utf-8")
         log_params(run, {"seed": cfg.seed, **{f"model.{k}": v for k, v in meta["params"].items()}})
-        _log_val_metrics(run, val_metrics, train_time_s)
+        log_split_metrics(run, val_metrics, "val")
+        log_metrics(run, {"train_time_s": train_time_s})
 
     logger.info(
         "Trained %s in %.1fs: val micro_f1=%.4f, saved to %s",

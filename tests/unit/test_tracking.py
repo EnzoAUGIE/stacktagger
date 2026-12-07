@@ -11,6 +11,7 @@ from stacktagger.tracking import (
     log_dict,
     log_metrics,
     log_params,
+    log_split_metrics,
     mlflow_run,
     sanitize_key,
     tracking_uri,
@@ -135,3 +136,68 @@ def test_log_dict_writes_json_artifact_with_original_keys(enabled_project):
     )
     assert loaded == {"c#": 0.25, "c++": 0.5}
     log_dict(None, {"a": 1}, "ignored.json")  # tolerated when disabled
+
+
+def _run_metrics_and_artifacts(cfg, run_id):
+    client = mlflow.MlflowClient(tracking_uri=tracking_uri(cfg))
+    run = client.get_run(run_id)
+    artifacts = {info.path for info in client.list_artifacts(run_id)}
+    return run.data.metrics, artifacts, run.info.artifact_uri
+
+
+def test_log_split_metrics_logs_top_level_scalars_as_is(enabled_project):
+    cfg = enabled_project
+    with mlflow_run(cfg, "train-x") as run:
+        log_split_metrics(
+            run, {"best_epoch": 3, "train_time_s": 1.5, "ranking": {"precision_at_1": 0.7}}, "val"
+        )
+        run_id = run.info.run_id
+
+    metrics, artifacts, _ = _run_metrics_and_artifacts(cfg, run_id)
+    assert metrics == {
+        "val.best_epoch": 3.0,
+        "val.train_time_s": 1.5,
+        "val.ranking.precision_at_1": 0.7,
+    }
+    assert artifacts == set()
+
+
+def test_log_split_metrics_sends_nested_per_tag_entries_to_json_artifacts(enabled_project):
+    cfg = enabled_project
+    metrics_in = {
+        "classification": {"micro_f1": 0.5, "per_tag_f1": {"c#": 0.25, "c++": 0.5}},
+        "seeds": {"42": {"micro_f1": 0.4, "per_tag_f1": {".net": 1.0}}},
+    }
+    with mlflow_run(cfg, "train-x") as run:
+        log_split_metrics(run, metrics_in, "val")
+        run_id = run.info.run_id
+
+    metrics, artifacts, uri = _run_metrics_and_artifacts(cfg, run_id)
+    assert metrics == {"val.classification.micro_f1": 0.5, "val.seeds.42.micro_f1": 0.4}
+    assert artifacts == {"val_classification_per_tag_f1.json", "val_seeds_42_per_tag_f1.json"}
+    assert mlflow.artifacts.load_dict(f"{uri}/val_classification_per_tag_f1.json") == {
+        "c#": 0.25,
+        "c++": 0.5,
+    }
+    assert mlflow.artifacts.load_dict(f"{uri}/val_seeds_42_per_tag_f1.json") == {".net": 1.0}
+
+
+def test_log_split_metrics_keeps_same_named_per_tag_entries_of_two_groups(enabled_project):
+    cfg = enabled_project
+    metrics_in = {
+        "classification": {"per_tag_f1": {"c#": 0.25}},
+        "calibration": {"per_tag_f1": {"c#": 0.75}},
+    }
+    with mlflow_run(cfg, "eval-x") as run:
+        log_split_metrics(run, metrics_in, "test")
+        run_id = run.info.run_id
+
+    metrics, artifacts, uri = _run_metrics_and_artifacts(cfg, run_id)
+    assert metrics == {}
+    assert artifacts == {"test_classification_per_tag_f1.json", "test_calibration_per_tag_f1.json"}
+    assert mlflow.artifacts.load_dict(f"{uri}/test_classification_per_tag_f1.json") == {"c#": 0.25}
+    assert mlflow.artifacts.load_dict(f"{uri}/test_calibration_per_tag_f1.json") == {"c#": 0.75}
+
+
+def test_log_split_metrics_tolerates_a_disabled_run():
+    log_split_metrics(None, {"best_epoch": 1, "classification": {"per_tag_f1": {"c#": 1.0}}}, "val")

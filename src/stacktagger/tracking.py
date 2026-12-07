@@ -16,6 +16,8 @@ from typing import Any
 
 from stacktagger.config import Config, load_config
 
+PER_TAG_PREFIX = "per_tag_"
+
 _INVALID_CHAR = re.compile(r"[^A-Za-z0-9_\-./ ]")
 _REPLACEMENTS = {"#": "_sharp", "+": "_plus"}
 
@@ -120,6 +122,46 @@ def log_dict(run: Any, values: Mapping[str, Any], artifact_file: str) -> None:
     import mlflow
 
     mlflow.log_dict(dict(values), artifact_file)
+
+
+def _split_per_tag(
+    values: Mapping[str, Any], path: tuple[str, ...], per_tag_prefix: str
+) -> tuple[dict[str, Any], dict[tuple[str, ...], Mapping[str, Any]]]:
+    """Separate per-tag mappings (at any depth) from the remaining values, keeping the nesting."""
+    rest: dict[str, Any] = {}
+    per_tag: dict[tuple[str, ...], Mapping[str, Any]] = {}
+    for key, value in values.items():
+        if not isinstance(value, Mapping):
+            rest[key] = value
+        elif key.startswith(per_tag_prefix):
+            per_tag[(*path, key)] = value
+        else:
+            rest[key], nested = _split_per_tag(value, (*path, key), per_tag_prefix)
+            per_tag.update(nested)
+    return rest, per_tag
+
+
+def log_split_metrics(
+    run: Any,
+    metrics: Mapping[str, Any],
+    split: str,
+    per_tag_prefix: str = PER_TAG_PREFIX,
+) -> None:
+    """Log the metrics of one split: aggregates as metrics, per-tag mappings as JSON artifacts.
+
+    Aggregates (scalars at any level, e.g. ``best_epoch`` or ``classification.micro_f1``) are
+    logged with :func:`log_metrics` as ``<split>.<group>.<key>``. Every mapping whose key starts
+    with ``per_tag_prefix`` is indexed by tag names such as ``c#``: it is logged whole with
+    :func:`log_dict` as ``<split>_<group>_<key>.json`` (e.g. ``val_classification_per_tag_f1.json``)
+    so the original tag names are kept and two groups never overwrite each other's artifact.
+    A ``None`` run is tolerated.
+    """
+    if run is None:
+        return
+    aggregates, per_tag = _split_per_tag(metrics, (), per_tag_prefix)
+    for path, values in per_tag.items():
+        log_dict(run, values, "_".join((split, *path)) + ".json")
+    log_metrics(run, {split: aggregates})
 
 
 def main() -> int:
