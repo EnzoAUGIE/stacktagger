@@ -20,7 +20,7 @@ from stacktagger.api.dependencies import (
 from stacktagger.data.make_dataset import build_dataset
 from stacktagger.metrics import apply_thresholds
 from stacktagger.models.registry import ModelUnavailableError, UnknownModelError
-from stacktagger.search.similarity import SimilarityIndex
+from stacktagger.search.similarity import INDEX_META_FILE, SimilarityIndex
 from stacktagger.train import train_model
 from tests.fixtures.fake_encoder import FakeEncoder
 from tests.fixtures.fake_models import ConstantModel, KeywordModel
@@ -156,6 +156,26 @@ def test_index_built_with_another_encoder_is_not_served(tmp_project, caplog):
     with pytest.raises(SimilarityUnavailableError, match="autre encodeur"):
         service.similar("a b c", 1)
     assert "some/other-encoder" in caplog.text
+
+
+def test_a_corrupted_index_is_not_served_and_its_path_stays_in_the_logs(tmp_project, caplog):
+    minilm = _keyword()
+    minilm.encoder = FakeEncoder()
+    minilm.params = {"encoder": "fake"}
+    path = tmp_project.paths.similarity_index
+    path.mkdir(parents=True)
+    (path / INDEX_META_FILE).write_text("{not json", encoding="utf-8")
+
+    service = TaggingService.from_config(
+        tmp_project, _serving(["minilm_linear"]), loader=lambda name, cfg: minilm
+    )
+
+    assert service.health().similarity_available is False
+    with pytest.raises(SimilarityUnavailableError) as excinfo:
+        service.similar("a b c", 1)
+    assert str(excinfo.value).endswith("index de similarité indisponible")
+    assert str(path) not in str(excinfo.value)
+    assert str(path) in caplog.text
 
 
 def test_without_minilm_linear_similarity_is_unavailable(tmp_project):
