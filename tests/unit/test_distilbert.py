@@ -168,3 +168,137 @@ def test_module_neither_loads_the_config_nor_defines_its_own_threshold_grid():
     for forbidden in ("load_config", "_threshold_grid", "grid_start"):
         assert forbidden not in source
     assert "load_config" not in vars(distilbert)
+
+
+# --- Training, prediction and persistence (torch, slow) ---------------------------------------
+
+KEYWORDS = ("python", "java", "sql")
+SLOW_LABELS = list(KEYWORDS)
+
+
+def _synthetic(n: int, offset: int = 0) -> tuple[list[str], np.ndarray]:
+    """Titles holding the keyword of their label(s); every label has positives."""
+    titles, rows = [], []
+    for i in range(offset, offset + n):
+        row = np.zeros(len(KEYWORDS), dtype=np.int8)
+        row[i % len(KEYWORDS)] = 1
+        if i % 4 == 0:
+            row[(i + 1) % len(KEYWORDS)] = 1
+        words = [k for k, on in zip(KEYWORDS, row, strict=True) if on]
+        titles.append(f"how to fix error {i} in my {' and '.join(words)} code")
+        rows.append(row)
+    return titles, np.array(rows)
+
+
+@pytest.fixture
+def tiny_backbone(monkeypatch):
+    """Replace the 66M-parameter backbone by a 1-layer DistilBERT (cached tokenizer, offline)."""
+    pytest.importorskip("torch")
+    transformers = pytest.importorskip("transformers")
+
+    def load_tiny(pretrained: str, n_labels: int):
+        tokenizer = transformers.AutoTokenizer.from_pretrained(pretrained)
+        config = transformers.DistilBertConfig(
+            vocab_size=tokenizer.vocab_size,
+            n_layers=1,
+            n_heads=2,
+            dim=32,
+            hidden_dim=64,
+            num_labels=n_labels,
+            problem_type="multi_label_classification",
+        )
+        return tokenizer, transformers.DistilBertForSequenceClassification(config)
+
+    monkeypatch.setattr(distilbert, "_load_backbone", load_tiny)
+
+
+@pytest.fixture
+def slow_params(params) -> dict:
+    return {**params, "max_epochs": 1, "seeds": [42], "batch_size": 8, "device": "cpu"}
+
+
+@pytest.fixture
+def context(tmp_project):
+    from stacktagger.models.context import ModelContext
+
+    return ModelContext.from_config(tmp_project)
+
+
+def _fitted(params, context) -> DistilBertModel:
+    X_train, Y_train = _synthetic(32)
+    X_val, Y_val = _synthetic(12, offset=100)
+    model = DistilBertModel(SLOW_LABELS, params, 42, context=context)
+    return model.fit(X_train, Y_train, X_val, Y_val)
+
+
+@pytest.mark.slow
+def test_fit_then_predict_proba_honours_the_contract(tiny_backbone, slow_params, context):
+    from stacktagger.models.base import TagModel
+
+    model = _fitted(slow_params, context)
+    texts = ["python list sort", "java stream", "", "!!!"]
+    scores = model.predict_proba(texts)
+    assert isinstance(model, TagModel)
+    assert scores.shape == (4, len(SLOW_LABELS))
+    assert scores.dtype == np.float64
+    assert ((scores >= 0) & (scores <= 1)).all()
+    assert model.predict_proba([]).shape == (0, len(SLOW_LABELS))
+    assert model.device == "cpu"
+
+
+@pytest.mark.slow
+def test_tuned_thresholds_come_from_the_context_grid(tiny_backbone, slow_params, context):
+    model = _fitted(slow_params, context)
+    allowed = set(context.threshold_grid) | {context.default_threshold}
+    assert model.thresholds.shape == (len(SLOW_LABELS),)
+    assert set(model.thresholds.tolist()) <= allowed
+
+
+@pytest.mark.slow
+def test_save_load_round_trip_without_context_predicts_the_same(
+    tiny_backbone, slow_params, context, tmp_path
+):
+    from stacktagger.models.base import predict_tags
+
+    model = _fitted(slow_params, context)
+    texts = ["python list sort", "java stream api", "sql join two tables", ""]
+    model.save(tmp_path / "distilbert")
+
+    reloaded = DistilBertModel.load(tmp_path / "distilbert")
+    assert reloaded.context is None
+    assert reloaded.device == "cpu"
+    assert reloaded.labels == SLOW_LABELS
+    assert np.allclose(reloaded.predict_proba(texts), model.predict_proba(texts), atol=1e-6)
+    assert np.array_equal(reloaded.thresholds, model.thresholds)
+    assert np.array_equal(predict_tags(reloaded, texts), predict_tags(model, texts))
+    for name in ("seeds.json", "history.json", "distilbert.json", "labels_thresholds.json"):
+        assert (tmp_path / "distilbert" / name).is_file()
+
+
+@pytest.mark.slow
+def test_history_has_one_entry_per_epoch_and_seed(tiny_backbone, slow_params, context):
+    params = {**slow_params, "max_epochs": 2, "early_stopping_patience": 5, "seeds": [42, 43]}
+    model = _fitted(params, context)
+    assert [(e["seed"], e["epoch"]) for e in model.history] == [(42, 1), (42, 2), (43, 1), (43, 2)]
+    for entry in model.history:
+        assert entry["epoch_time_s"] > 0
+        assert np.isfinite(entry["train_loss"])
+        assert 0.0 <= entry["val_micro_f1"] <= 1.0
+
+
+@pytest.mark.slow
+def test_with_two_seeds_the_best_one_is_kept(tiny_backbone, slow_params, context):
+    from sklearn.metrics import f1_score
+
+    from stacktagger.models.base import predict_tags
+
+    params = {**slow_params, "seeds": [42, 43]}
+    X_val, Y_val = _synthetic(12, offset=100)
+    model = _fitted(params, context)
+
+    per_seed = model.seed_results["per_seed"]
+    assert [r["seed"] for r in per_seed] == [42, 43]
+    best = max(per_seed, key=lambda r: r["val_micro_f1"])
+    assert model.best_seed == best["seed"]
+    kept_f1 = f1_score(Y_val, predict_tags(model, X_val), average="micro", zero_division=0)
+    assert kept_f1 == pytest.approx(best["val_micro_f1"])
