@@ -23,7 +23,7 @@ dependencies = [
 [project.optional-dependencies]
 dl = ["torch", "transformers", "sentence-transformers", "accelerate"]
 app = ["streamlit"]
-dev = ["pytest", "pytest-cov", "ruff", "httpx", "ipykernel", "nbconvert"]
+dev = ["pytest", "pytest-cov", "ruff", "httpx", "ipykernel", "nbconvert", "nbformat"]
 extra = ["bertopic", "onnxruntime", "optimum[onnxruntime]"]
 
 [build-system]
