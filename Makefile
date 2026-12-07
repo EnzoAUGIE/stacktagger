@@ -24,8 +24,8 @@ train-bert: ## Entraîne DistilBERT
 index: ## Construit l'index de similarité (T09)
 	@echo "Pas encore implémenté (T09)"; exit 1
 
-evaluate: ## Évalue les modèles et écrit reports/ (T03)
-	@echo "Pas encore implémenté (T03)"; exit 1
+evaluate: ## Évalue les modèles entraînés vers reports/metrics/
+	uv run python -m stacktagger.evaluate
 
 all: data train-baseline train-bert index evaluate ## Pipeline complet
 
