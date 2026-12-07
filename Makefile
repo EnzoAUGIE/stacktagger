@@ -1,0 +1,60 @@
+.DEFAULT_GOAL := help
+.PHONY: help setup setup-extra data train-baseline train-bert index evaluate all mlflow serve app \
+	test test-slow cov lint format docker export-onnx
+
+help: ## Liste les cibles disponibles
+	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-16s %s\n", $$1, $$2}'
+
+setup: ## Installe les dépendances (dl, app, dev) et vérifie l'architecture
+	uv sync --extra dl --extra app --extra dev
+	@uv run python -c "import platform, torch; a = platform.machine(); print('architecture:', a, '| mps:', torch.backends.mps.is_available()); print('ATTENTION: architecture non arm64 (Rosetta ?)' if a != 'arm64' else '')"
+
+setup-extra: ## Installe aussi l'extra « extra » (BERTopic, ONNX)
+	uv sync --extra dl --extra app --extra dev --extra extra
+
+data: ## Construit data/processed/ (dataset, labels, splits)
+	uv run python -m stacktagger.data.make_dataset
+
+train-baseline: ## Entraîne naive, tfidf_linear, minilm_linear
+	uv run python -m stacktagger.train --model naive --model tfidf_linear --model minilm_linear
+
+train-bert: ## Entraîne DistilBERT
+	uv run python -m stacktagger.train --model distilbert
+
+index: ## Construit l'index de similarité (T09)
+	@echo "Pas encore implémenté (T09)"; exit 1
+
+evaluate: ## Évalue les modèles entraînés vers reports/metrics/
+	uv run python -m stacktagger.evaluate
+
+all: data train-baseline train-bert index evaluate ## Pipeline complet
+
+mlflow: ## Interface MLflow sur :5000
+	uv run mlflow ui --backend-store-uri "$$(uv run python -m stacktagger.tracking)" --port 5000
+
+serve: ## API FastAPI sur :8000 (T10)
+	@echo "Pas encore implémenté (T10)"; exit 1
+
+app: ## Application Streamlit sur :8501 (T11)
+	@echo "Pas encore implémenté (T11)"; exit 1
+
+test: ## Tests rapides
+	uv run pytest -q
+
+test-slow: ## Tests de non-régression (lents)
+	uv run pytest -q -m slow
+
+cov: ## Tests avec couverture
+	uv run pytest --cov=stacktagger --cov-report=term-missing
+
+lint: ## Ruff check + format --check
+	uv run ruff check . && uv run ruff format --check .
+
+format: ## Formate et corrige avec ruff
+	uv run ruff format . && uv run ruff check --fix .
+
+docker: ## docker compose up --build (T12)
+	@echo "Pas encore implémenté (T12)"; exit 1
+
+export-onnx: ## Export ONNX (T18, stretch)
+	@echo "Pas encore implémenté (T18)"; exit 1
