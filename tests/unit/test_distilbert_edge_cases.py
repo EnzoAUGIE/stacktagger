@@ -220,3 +220,29 @@ def test_fit_raises_a_clear_error_when_no_epoch_gives_a_finite_val_micro_f1(
     model = DistilBertModel(LABELS, params, 42, context=context)
     with pytest.raises(RuntimeError, match=r"seed 42.*2 epoch.*\[nan, nan\]"):
         model.fit(X_train, Y_train, X_val, Y_val)
+
+
+@pytest.mark.slow
+def test_save_writes_safetensors_and_load_refuses_pickled_weights(
+    tiny_backbone, slow_params, context, tmp_path
+):
+    # load must never route weights through torch.load: a pickled .bin alone is rejected.
+    import torch
+    from safetensors.torch import load_file
+
+    X_train, Y_train = _data(24)
+    X_val, Y_val = _data(9, offset=100)
+    model = DistilBertModel(LABELS, slow_params, 42, context=context)
+    model.fit(X_train, Y_train, X_val, Y_val)
+    model.save(tmp_path / "m")
+
+    hf_dir = tmp_path / "m" / "hf"
+    assert (hf_dir / "model.safetensors").is_file()
+    assert not (hf_dir / "pytorch_model.bin").exists()
+
+    weights = load_file(hf_dir / "model.safetensors")
+    torch.save(weights, hf_dir / "pytorch_model.bin")
+    (hf_dir / "model.safetensors").unlink()
+
+    with pytest.raises(OSError):
+        DistilBertModel.load(tmp_path / "m")
