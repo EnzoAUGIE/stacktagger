@@ -84,8 +84,8 @@ models:
     learning_rate: 5.0e-5
     batch_size: 32
     eval_batch_size: 64
-    max_epochs: 10
-    early_stopping_patience: 2      # on val micro-F1
+    max_epochs: 25
+    early_stopping_patience: 3      # on val micro-F1
     warmup_ratio: 0.1
     weight_decay: 0.01
     use_pos_weight: false
