@@ -46,4 +46,63 @@ jobs:
       - run: uv sync --locked --extra dev
       - run: uv run pytest -q -m regression
 
-  # docker : job de build reporté à la phase 4 (T12)
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      # Construction seule (aucun push), chargée dans le daemon local, cache GHA par image.
+      - name: Build de l'image API
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: docker/api.Dockerfile
+          tags: stacktagger-api:ci
+          push: false
+          load: true
+          cache-from: type=gha,scope=api
+          cache-to: type=gha,scope=api,mode=max
+      - name: Build de l'image app
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: docker/app.Dockerfile
+          tags: stacktagger-app:ci
+          push: false
+          load: true
+          cache-from: type=gha,scope=app
+          cache-to: type=gha,scope=app,mode=max
+      - name: Contrôles des images (torch CPU, non root, app sans torch)
+        run: |
+          docker run --rm stacktagger-api:ci python -c "import torch; assert torch.version.cuda is None, torch.version.cuda; print('torch', torch.__version__)"
+          test "$(docker run --rm --entrypoint id stacktagger-api:ci -u)" != "0"
+          test "$(docker run --rm --entrypoint id stacktagger-app:ci -u)" != "0"
+          docker run --rm stacktagger-app:ci python -c "import importlib.util as u; assert u.find_spec('torch') is None"
+      # Sans models/ monté : l'API doit démarrer en mode dégradé.
+      - name: Démarrage de l'API sans modèles
+        run: docker run -d --init --name api -p 8000:8000 stacktagger-api:ci
+      - name: Attente de l'état healthy et /health dégradé
+        run: |
+          for _ in $(seq 1 60); do
+            state="$(docker inspect -f '{{.State.Health.Status}}' api)"
+            [ "$state" = "healthy" ] && break
+            sleep 2
+          done
+          test "$state" = "healthy"
+          curl -fsS localhost:8000/health | tee health.json
+          python3 -c "import json; s = json.load(open('health.json'))['status']; assert s == 'degraded', s"
+      # uvicorn (>= 0.29) relance le SIGTERM reçu après son arrêt propre : code 143 (128 + 15),
+      # ou 0. 137 (SIGKILL après stop_grace_period) serait un arrêt non propre.
+      - name: Arrêt propre (SIGTERM, code 0 ou 143, logs JSON)
+        run: |
+          docker stop api
+          code="$(docker inspect -f '{{.State.ExitCode}}' api)"
+          echo "code de sortie : $code"
+          [ "$code" = "0" ] || [ "$code" = "143" ]
+          docker logs api > api.log 2>&1
+          grep -q 'Application shutdown complete' api.log
+          python3 -c "import json; [json.loads(l) for l in open('api.log') if l.strip()]; print('logs JSON ok')"
+      - name: Logs de l'API en cas d'échec
+        if: failure()
+        run: docker logs api || true
