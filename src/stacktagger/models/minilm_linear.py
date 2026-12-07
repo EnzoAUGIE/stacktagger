@@ -29,6 +29,7 @@ logger = logging.getLogger(__name__)
 
 HEAD_FILE = "head.joblib"
 MINILM_FILE = "minilm.json"
+ENCODER_DIR = "encoder"
 
 Encode = Callable[[list[str]], np.ndarray]
 
@@ -183,7 +184,9 @@ class MiniLMLinearModel:
         return np.asarray(self.head.predict_proba(self._encode(list(texts))), dtype=float)
 
     def save(self, path: Path) -> None:
-        """Write ``head.joblib``, ``labels_thresholds.json`` and ``minilm.json``."""
+        """Write ``head.joblib``, ``labels_thresholds.json``, ``minilm.json`` and the encoder
+        (``encoder/``), so that ``load`` needs neither the network nor the Hugging Face cache.
+        """
         if self.head is None or self.thresholds is None:
             raise ValueError("MiniLMLinearModel must be fitted before being saved")
         save_labels_and_thresholds(path, self.labels, self.thresholds)
@@ -195,19 +198,31 @@ class MiniLMLinearModel:
             "results": self.search_results_,
         }
         (path / MINILM_FILE).write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        self._encoder.save(path / ENCODER_DIR)
 
     @classmethod
     def load(cls, path: Path) -> MiniLMLinearModel:
-        """Rebuild a fitted model from ``path`` without context; the encoder loads on CPU."""
+        """Rebuild a fitted model from ``path`` without context; the encoder loads on CPU.
+
+        The encoder is read offline from ``path/encoder``. An artefact saved without it (before
+        #25) falls back to the Hub identifier ``params["encoder"]`` (Hugging Face cache).
+        """
         labels, thresholds = load_labels_and_thresholds(path)
         payload = json.loads((path / MINILM_FILE).read_text(encoding="utf-8"))
         params = payload["params"]
-        encoder = SentenceEncoder(
-            params["encoder"],
-            batch_size=params["batch_size"],
-            normalize=params["normalize_embeddings"],
-            device="cpu",
-        )
+        options = {"batch_size": params["batch_size"], "normalize": params["normalize_embeddings"]}
+        encoder_dir = path / ENCODER_DIR
+        if encoder_dir.is_dir():
+            encoder = SentenceEncoder.load(encoder_dir, device="cpu", **options)
+        else:
+            logger.warning(
+                "%s has no %s/ directory: loading the encoder %r from the Hugging Face Hub "
+                "or cache instead; retrain minilm_linear to save it with the model.",
+                path,
+                ENCODER_DIR,
+                params["encoder"],
+            )
+            encoder = SentenceEncoder(params["encoder"], device="cpu", **options)
         model = cls(labels, params, payload["seed"], encoder=encoder)
         model.head = joblib.load(path / HEAD_FILE)
         model.thresholds = thresholds
