@@ -50,3 +50,8 @@ addopts = "-m 'not slow'"
 [tool.coverage.run]
 source = ["stacktagger"]
 omit = ["*/models/distilbert.py"]
+
+[tool.coverage.report]
+fail_under = 80
+show_missing = true
+exclude_also = ["if __name__ == .__main__.:", "if TYPE_CHECKING:"]
