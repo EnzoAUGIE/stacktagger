@@ -303,7 +303,8 @@ class DistilBertModel:
         with torch.no_grad():
             for start in range(0, len(texts), size):
                 logits = network(**self._tokenize(tokenizer, texts[start : start + size])).logits
-                chunks.append(torch.sigmoid(logits).to("cpu", torch.float64).numpy())
+                # Leave the device first: MPS has no float64.
+                chunks.append(torch.sigmoid(logits).cpu().numpy().astype(np.float64))
         return np.concatenate(chunks)
 
     def predict_proba(self, texts: list[str]) -> np.ndarray:

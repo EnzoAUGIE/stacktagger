@@ -294,6 +294,20 @@ def test_fit_then_predict_proba_honours_the_contract(tiny_backbone, slow_params,
 
 
 @pytest.mark.slow
+def test_fit_and_predict_on_mps_return_float64_scores(tiny_backbone, slow_params, context):
+    # Regression: casting to float64 before leaving the MPS device raised
+    # "RuntimeError: Undefined type Double" (MPS has no float64).
+    torch = pytest.importorskip("torch")
+    if not torch.backends.mps.is_available():
+        pytest.skip("MPS not available on this machine")
+    model = _fitted({**slow_params, "device": "mps"}, context)
+    scores = model.predict_proba(["python list sort", "java stream"])
+    assert model.device == "mps"
+    assert scores.dtype == np.float64
+    assert scores.shape == (2, len(SLOW_LABELS))
+
+
+@pytest.mark.slow
 def test_tuned_thresholds_come_from_the_context_grid(tiny_backbone, slow_params, context):
     model = _fitted(slow_params, context)
     allowed = set(context.threshold_grid) | {context.default_threshold}
