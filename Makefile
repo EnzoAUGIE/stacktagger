@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := help
-.PHONY: help setup setup-extra data train-baseline train-bert index evaluate all mlflow serve app \
-	test test-slow cov lint format docker export-onnx
+.PHONY: help setup setup-extra data train-baseline train-bert index evaluate val-summary all mlflow serve app \
+	test test-slow cov lint format docker docker-down docker-logs export-onnx
 
 help: ## Liste les cibles disponibles
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-16s %s\n", $$1, $$2}'
@@ -24,8 +24,12 @@ train-bert: ## Entraîne DistilBERT
 index: ## Construit l'index de similarité et reports/similarity.json (T09)
 	uv run python -m stacktagger.search.similarity
 
-evaluate: ## Évalue les modèles entraînés vers reports/metrics/
+evaluate: ## Évalue les modèles entraînés vers reports/metrics/ (+ reports/val_metrics.json)
 	uv run python -m stacktagger.evaluate
+	uv run python -m stacktagger.export_val
+
+val-summary: ## Recopie les métriques val de models/*/train_meta.json vers reports/val_metrics.json
+	uv run python -m stacktagger.export_val
 
 all: data train-baseline train-bert index evaluate ## Pipeline complet
 
@@ -35,8 +39,8 @@ mlflow: ## Interface MLflow sur :5000
 serve: ## API FastAPI sur :8000 (T10, configs/serving.yaml)
 	uv run python -m stacktagger.api.main
 
-app: ## Application Streamlit sur :8501 (T11)
-	@echo "Pas encore implémenté (T11)"; exit 1
+app: ## Démo Streamlit sur :8501 (T11, API_URL et REPORTS_DIR)
+	uv run streamlit run app/streamlit_app.py --server.port 8501
 
 test: ## Tests rapides
 	uv run pytest -q
@@ -53,8 +57,14 @@ lint: ## Ruff check + format --check
 format: ## Formate et corrige avec ruff
 	uv run ruff format . && uv run ruff check --fix .
 
-docker: ## docker compose up --build (T12)
-	@echo "Pas encore implémenté (T12)"; exit 1
+docker: ## API (:8000) + démo (:8501) en conteneurs (T12, docs/deployment.md)
+	docker compose up --build
+
+docker-down: ## Arrête et supprime les conteneurs (T12)
+	docker compose down
+
+docker-logs: ## Suit les logs des conteneurs (T12)
+	docker compose logs -f
 
 export-onnx: ## Export ONNX (T18, stretch)
 	@echo "Pas encore implémenté (T18)"; exit 1

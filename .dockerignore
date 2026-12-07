@@ -1,0 +1,12 @@
+# Liste blanche (T12) : tout est exclu, puis seuls les fichiers nécessaires aux images sont
+# réautorisés. Volontairement exclus : .venv, data/, models/ et reports/ (montés en volume
+# par docker-compose.yml), mlruns/, .git, notebooks/, .claude/, .env*, tests/ et les caches.
+*
+!src/
+!app/
+!configs/
+!pyproject.toml
+!uv.lock
+!README.md
+**/__pycache__
+**/*.py[cod]

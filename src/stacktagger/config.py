@@ -34,6 +34,7 @@ class Paths(_Section):
     mlruns: Path
     similarity_index: Path
     similarity_report: Path
+    val_metrics: Path
     serving: Path
 
 

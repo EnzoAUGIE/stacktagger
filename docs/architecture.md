@@ -48,6 +48,7 @@ paths:
   mlruns: mlruns
   similarity_index: models/similarity_index      # index MiniLM des titres (T09)
   similarity_report: reports/similarity.json     # tag-overlap@k + latence (T09)
+  val_metrics: reports/val_metrics.json          # copie des métriques val de train_meta.json (T11)
   serving: configs/serving.yaml                  # modèles servis par l'API (T10)
 
 labels:
@@ -319,6 +320,37 @@ Les valeurs `0.0` et `536` sont de **purs exemples de type** : aucun de ces chif
 
 Toute évolution incompatible du schéma incrémente `schema_version`. Le test `tests/unit/test_evaluate.py::test_metrics_json_schema` vérifie la présence de toutes ces clés.
 
+## 9 bis. Schéma de `reports/val_metrics.json` (version 1)
+
+Les métriques **Val** n'existent que dans `models/<name>/train_meta.json` (clé `val`, écrite par `train.py`), dossier gitignoré que la démo ne lit jamais. `stacktagger.export_val` (`make val-summary`, lancé aussi en fin de `make evaluate`) les **recopie** dans `reports/val_metrics.json` (chemin `paths.val_metrics`). Ce fichier est versionné et volontairement placé **hors** de `reports/metrics/` pour ne pas être pris pour un rapport de Test.
+
+```json
+{
+  "schema_version": 1,
+  "split": "val",
+  "generated_at": "YYYY-MM-DDTHH:MM:SSZ",
+  "source": "models/<name>/train_meta.json (+ seeds.json)",
+  "models": {
+    "<name>": {
+      "trained_at": "... | null",
+      "n_val": 0,
+      "classification": {"micro_f1": 0.0, "macro_f1": 0.0, "samples_f1": 0.0, "hamming_loss": 0.0},
+      "ranking": {"precision_at_1": 0.0, "precision_at_3": 0.0, "recall_at_3": 0.0, "lrap": 0.0},
+      "train_time_s": 0.0,
+      "train_device": "cpu",
+      "seeds": {"mean": 0.0, "std": 0.0, "per_seed": [{"seed": 0, "best_epoch": 0, "val_micro_f1": 0.0}]}
+    }
+  }
+}
+```
+
+Les valeurs `0` et `0.0` sont de purs exemples de type. Règles :
+- **Recopie de `train_meta.json`, aucun calcul ni arrondi.** `val.classification` est recopié sans `per_tag_f1`, `val.ranking` tel quel ; `trained_at`, `n_val`, `train_time_s` et `train_device` viennent de la racine de `train_meta.json`. Une clé absente vaut `null`.
+- `seeds` : le bloc `seeds` de `train_meta.json` s'il existe, sinon le contenu de `models/<name>/seeds.json` (moyenne ± écart-type déjà calculés par l'entraînement DistilBERT), sinon `null`. Pour `distilbert`, `classification.micro_f1` est celui de la **meilleure** seed (le modèle servi), `seeds.mean` la moyenne des seeds.
+- Un `train_meta.json` illisible est ignoré (WARNING). Sans aucun `train_meta.json`, le fichier existant n'est pas écrasé et la commande se termine avec le code 0.
+- Modèles triés par nom. `trained_at` permet de détecter un fichier désynchronisé des modèles.
+- **Réutilisé par T15** (tableau Val vs Test) et par la démo (T11). Toute évolution incompatible incrémente `schema_version`.
+
 ## 10. Encodeur de phrases (`stacktagger.models.encoder`, #25)
 
 `TextEncoder` (Protocol) : `encode(texts) -> np.ndarray` (float32, `(n, d)`) et `save(path)`. Deux adaptateurs :
@@ -398,3 +430,39 @@ Logs : une ligne JSON par enregistrement (`api.logging.JsonFormatter` : `ts`, `l
 2. `make index` : construit `models/similarity_index/` et écrit `reports/similarity.json`.
 3. Committer `reports/similarity.json`.
 4. Vérifier hors ligne : `HF_HUB_OFFLINE=1 HF_HOME=$(mktemp -d) uv run pytest -q -m slow tests/unit/test_minilm_offline.py`, puis `make serve` et `curl -s localhost:8000/health`.
+
+## 13. Démo (`app/`, `stacktagger.app_client`, `stacktagger.app_reports`, T11)
+
+`make app` lance `uv run streamlit run app/streamlit_app.py --server.port 8501`. La démo a trois onglets : « Suggérer des tags », « Questions similaires » et « Comparaison des modèles ». `app/streamlit_app.py` ne fait que du rendu ; toute la logique testable vit dans deux modules de `src/stacktagger/` :
+
+- `app_client.ApiClient` : client HTTP de `/health`, `/predict/compare` et `/similar`. Chaque appel porte un timeout explicite (`HEALTH_TIMEOUT_S`, `REQUEST_TIMEOUT_S`). Seules deux exceptions en sortent : `ApiUnavailableError` (connexion refusée ou timeout, message qui rappelle `make serve` et `docker compose up`) et `ApiError` (`status_code`, `detail` lisible ; le 422 de FastAPI est aplati, une réponse inattendue donne « réponse inattendue de l'API »). La session HTTP est injectable : les tests utilisent `tests/fixtures/fake_api.FakeSession` (sans réseau) ou le `TestClient` FastAPI (test de contrat).
+- `app_reports.load_comparison(reports_dir)` : lecture des rapports versionnés pour l'onglet 3, `comparison_table` (colonnes en français, `—` pour une valeur absente) et `recommend` (encadré de recommandation).
+
+**Variables d'environnement.** Seulement deux :
+
+| Variable | Défaut | Rôle |
+|---|---|---|
+| `API_URL` | `http://localhost:8000` | URL de l'API (le `/` final est retiré) |
+| `REPORTS_DIR` | `<racine>/reports` | dossier des rapports lus par l'onglet 3 |
+
+La racine est `Path(__file__).resolve().parents[2]`, comme `config.PROJECT_ROOT`. C'est une exception assumée à la règle « tout passe par `configs/config.yaml` », limitée à ces deux modules ; des tests gardent les noms de fichiers cohérents avec `paths.metrics_dir`, `paths.similarity_report` et `paths.val_metrics`.
+
+**Contrainte d'imports.** `app_client` et `app_reports` tournent dans l'image de la démo, sans torch : ils n'importent que la bibliothèque standard, `requests` et `pandas` (dépendances de streamlit). Ni `stacktagger.config`, ni `stacktagger.api`, ni `stacktagger.export_val`, ni pydantic, yaml, scikit-learn, mlflow, transformers ou torch. `tests/unit/test_app_imports.py` le vérifie dans un sous-processus. La démo ne lit jamais `models/`.
+
+**Fichiers et clés lus** (dans `REPORTS_DIR` uniquement) :
+
+| Fichier | Clés |
+|---|---|
+| `metrics/<name>.json` (§9) | `model`, `classification.micro_f1`, `classification.macro_f1`, `robustness.micro_f1_ci95`, `ranking.precision_at_1`, `ranking.recall_at_3`, `ops.latency_ms.single.p50`, `ops.model_size_mb`, `ops.train_time_s`, `ops.train_device` |
+| `similarity.json` (§11) | `k`, `tag_overlap_at_k`, `n_indexed`, `query_latency_ms.p50`, `encoder` |
+| `val_metrics.json` (§9 bis) | `schema_version` (doit valoir 1), `models.<name>.classification.micro_f1`, `models.<name>.seeds.mean`, `models.<name>.seeds.std` |
+
+Dossier absent ou vide : l'onglet affiche « Aucun rapport trouvé dans … : lancez make evaluate ». JSON invalide : fichier ignoré, avec un avertissement. Clé absente : valeur `None`, affichée `—`. `val_metrics.json` absent ou de version inconnue : aucune valeur Val n'est affichée et l'encadré indique « val indisponible ».
+
+**Modèle « recommandé ».** C'est `default_model` renvoyé par `/health` (aujourd'hui celui de `configs/serving.yaml`). Si l'API est injoignable, la démo retombe sur `app_reports.RECOMMENDED_MODEL`, qu'un test garde égal au `default_model` de `serving.yaml`. Dans l'onglet 1, sa colonne est affichée en premier avec le badge « recommandé » ; dans l'onglet 3, il ouvre le tableau, les autres suivent par micro-F1 Test décroissant.
+
+**Encadré de recommandation.** Il est construit uniquement à partir de `Recommendation` : micro-F1 Test et IC95 du modèle recommandé, sa latence p50 comparée à celle de `distilbert`, puis, si les métriques Val sont disponibles, l'écart Val → Test et l'explication de la malédiction du gagnant. Aucun nombre n'est écrit en dur dans `app/`.
+
+**Flux des métriques Val.** `models/<name>/train_meta.json` (+ `seeds.json`) → `make val-summary` (`stacktagger.export_val`, lancé aussi par `make evaluate`) → `reports/val_metrics.json` (versionné, §9 bis) → onglet 3. Après un réentraînement, relancer `make val-summary` et committer le fichier.
+
+**Conteneurs (T12).** API, démo et MLflow sous Docker : voir [`docs/deployment.md`](deployment.md).
