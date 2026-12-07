@@ -39,8 +39,8 @@ mlflow: ## Interface MLflow sur :5000
 serve: ## API FastAPI sur :8000 (T10, configs/serving.yaml)
 	uv run python -m stacktagger.api.main
 
-app: ## Application Streamlit sur :8501 (T11)
-	@echo "Pas encore implémenté (T11)"; exit 1
+app: ## Démo Streamlit sur :8501 (T11, API_URL et REPORTS_DIR)
+	uv run streamlit run app/streamlit_app.py --server.port 8501
 
 test: ## Tests rapides
 	uv run pytest -q
