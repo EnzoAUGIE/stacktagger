@@ -82,7 +82,7 @@ def test_load_model_without_directory_points_to_training(monkeypatch, tmp_projec
 
 def test_importing_registry_does_not_load_torch():
     code = (
-        "import sys, stacktagger.models.registry\n"
+        "import sys, stacktagger.models.registry, stacktagger.train\n"
         "assert 'torch' not in sys.modules, 'torch was imported'\n"
         "assert 'transformers' not in sys.modules\n"
     )

@@ -15,11 +15,11 @@ setup-extra: ## Installe aussi l'extra « extra » (BERTopic, ONNX)
 data: ## Construit data/processed/ (dataset, labels, splits)
 	uv run python -m stacktagger.data.make_dataset
 
-train-baseline: ## Entraîne naive, tfidf_linear, minilm_linear (T03)
-	@echo "Pas encore implémenté (T03)"; exit 1
+train-baseline: ## Entraîne naive, tfidf_linear, minilm_linear
+	uv run python -m stacktagger.train --model naive --model tfidf_linear --model minilm_linear
 
-train-bert: ## Entraîne DistilBERT (T03)
-	@echo "Pas encore implémenté (T03)"; exit 1
+train-bert: ## Entraîne DistilBERT
+	uv run python -m stacktagger.train --model distilbert
 
 index: ## Construit l'index de similarité (T09)
 	@echo "Pas encore implémenté (T09)"; exit 1
