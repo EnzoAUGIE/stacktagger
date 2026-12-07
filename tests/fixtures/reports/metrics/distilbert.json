@@ -1,0 +1,61 @@
+{
+  "schema_version": 1,
+  "model": "distilbert",
+  "split": "test",
+  "generated_at": "2026-01-01T00:00:00Z",
+  "git_commit": "abc1234",
+  "n_samples": 100,
+  "labels": [
+    "python",
+    "c#",
+    "java"
+  ],
+  "classification": {
+    "micro_f1": 0.58,
+    "macro_f1": 0.58,
+    "samples_f1": 0.55,
+    "hamming_loss": 0.034,
+    "per_tag_f1": {
+      "python": 0.68,
+      "c#": 0.52,
+      "java": 0.54
+    }
+  },
+  "ranking": {
+    "precision_at_1": 0.66,
+    "precision_at_3": 0.32,
+    "recall_at_3": 0.73,
+    "lrap": 0.71
+  },
+  "robustness": {
+    "micro_f1_ci95": [
+      0.54,
+      0.62
+    ],
+    "n_resamples": 1000,
+    "confidence": 0.95
+  },
+  "ops": {
+    "latency_ms": {
+      "single": {
+        "p50": 10.0,
+        "p95": 12.0
+      },
+      "batch_32": {
+        "p50": 80.0,
+        "p95": 96.0
+      }
+    },
+    "latency_device": "cpu",
+    "model_size_mb": 260.0,
+    "train_time_s": 800.0,
+    "train_device": "mps"
+  },
+  "thresholds": {
+    "python": 0.5,
+    "c#": 0.5,
+    "java": 0.5
+  },
+  "mlflow_run_id": null,
+  "extra": {}
+}
