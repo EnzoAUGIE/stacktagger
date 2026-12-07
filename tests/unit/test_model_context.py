@@ -136,11 +136,27 @@ def test_load_model_does_not_inject_a_context(monkeypatch, tmp_project):
 # --- Contract for the real models (activates as T04-T07 deliver their modules) --------------
 
 
+# Only these missing modules justify a skip: the model module itself (not delivered yet) or an
+# optional deep learning dependency (the CI does not install the ``dl`` extra).
+_OPTIONAL_DL_DEPENDENCIES = frozenset({"torch", "transformers", "sentence_transformers"})
+
+
 def _registered_class_or_skip(name: str) -> type:
+    """Skip only for a not-yet-delivered module or a missing ``dl`` extra; fail otherwise.
+
+    A delivered model whose module is broken (bad internal import, missing class) must not be
+    hidden behind a skip.
+    """
     try:
         return get_model_class(name)
     except ModelUnavailableError as exc:
-        pytest.skip(f"{name} not available yet: {exc}")
+        cause = exc.__cause__
+        module_name = registry.MODEL_REGISTRY[name].partition(":")[0]
+        missing = getattr(cause, "name", None) if isinstance(cause, ModuleNotFoundError) else None
+        root = (missing or "").split(".")[0]
+        if missing == module_name or root in _OPTIONAL_DL_DEPENDENCIES:
+            pytest.skip(f"{name} not available yet: {exc}")
+        raise
 
 
 @pytest.mark.parametrize("name", available_models())
