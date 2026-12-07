@@ -6,6 +6,7 @@ search is then fitted on Train and scored on Val with per-tag thresholds (micro-
 
 from __future__ import annotations
 
+import json
 import logging
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -13,11 +14,13 @@ from typing import Any
 
 import joblib
 import numpy as np
+from sklearn.calibration import CalibratedClassifierCV
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import f1_score
 from sklearn.multiclass import OneVsRestClassifier
 from sklearn.pipeline import FeatureUnion, Pipeline
+from sklearn.svm import LinearSVC
 
 from stacktagger.metrics import optimize_thresholds
 from stacktagger.models.base import load_labels_and_thresholds, save_labels_and_thresholds
@@ -26,6 +29,8 @@ from stacktagger.models.context import ModelContext
 logger = logging.getLogger(__name__)
 
 PIPELINE_FILE = "pipeline.joblib"
+SEARCH_RESULTS_FILE = "search_results.json"
+CLASSIFIERS = ("logreg", "linear_svc_calibrated")
 
 # Word tokens keep ``# + . -`` (preprocessing rule 5): an optional leading dot, a word
 # character, then word characters or ``# + . -``, ending on a word character, ``#`` or ``+``.
@@ -77,14 +82,25 @@ def _make_head(
     classifier: str, C: float, params: dict[str, Any], random_state: int | None
 ) -> OneVsRestClassifier:
     if classifier == "logreg":
-        base = LogisticRegression(
+        base: Any = LogisticRegression(
             C=C,
             class_weight=params["class_weight"],
             max_iter=params["max_iter"],
             random_state=random_state,
         )
+    elif classifier == "linear_svc_calibrated":
+        # CalibratedClassifierCV keeps scikit-learn's default cv (5 stratified folds):
+        # the config has no key for it.
+        base = CalibratedClassifierCV(
+            LinearSVC(
+                C=C,
+                class_weight=params["class_weight"],
+                max_iter=params["max_iter"],
+                random_state=random_state,
+            )
+        )
     else:
-        raise ValueError(f"Unknown classifier {classifier!r}; expected 'logreg'")
+        raise ValueError(f"Unknown classifier {classifier!r}; expected one of {list(CLASSIFIERS)}")
     return OneVsRestClassifier(base, n_jobs=params.get("n_jobs"))
 
 
@@ -142,6 +158,8 @@ class TfidfLinearModel:
         self.context = context
         self.thresholds: np.ndarray | None = None
         self.pipeline: Pipeline | None = None
+        self.best_: dict[str, Any] = {}
+        self.search_results_: list[dict[str, Any]] = []
 
     def fit(
         self, X_train: list[str], Y_train: np.ndarray, X_val: list[str], Y_val: np.ndarray
@@ -171,7 +189,22 @@ class TfidfLinearModel:
         )
         self.pipeline = Pipeline([("features", features), ("clf", found.estimator)])
         self.thresholds = found.thresholds
+        self.best_, self.search_results_ = found.best, found.results
+        self._log_search_to_mlflow()
         return self
+
+    def _log_search_to_mlflow(self) -> None:
+        """Log every candidate's Val micro-F1 when an MLflow run is active (no-op otherwise)."""
+        import mlflow
+
+        if mlflow.active_run() is None:
+            return
+        mlflow.log_metrics(
+            {
+                f"search/{r['classifier']}_C{r['C']}/val_micro_f1": r["val_micro_f1"]
+                for r in self.search_results_
+            }
+        )
 
     def predict_proba(self, texts: list[str]) -> np.ndarray:
         """Per-tag probabilities, shape ``(len(texts), n_labels)``."""
@@ -182,17 +215,26 @@ class TfidfLinearModel:
         return np.asarray(self.pipeline.predict_proba(list(texts)), dtype=float)
 
     def save(self, path: Path) -> None:
-        """Write ``pipeline.joblib`` and ``labels_thresholds.json``."""
+        """Write ``pipeline.joblib``, ``labels_thresholds.json`` and ``search_results.json``."""
         if self.pipeline is None or self.thresholds is None:
             raise ValueError("TfidfLinearModel must be fitted before being saved")
         save_labels_and_thresholds(path, self.labels, self.thresholds)
         joblib.dump(self.pipeline, path / PIPELINE_FILE)
+        search = {
+            "params": self.params,
+            "seed": self.seed,
+            "best": self.best_,
+            "results": self.search_results_,
+        }
+        (path / SEARCH_RESULTS_FILE).write_text(json.dumps(search, indent=2), encoding="utf-8")
 
     @classmethod
     def load(cls, path: Path) -> TfidfLinearModel:
         """Rebuild a fitted model from ``path``, without any context."""
         labels, thresholds = load_labels_and_thresholds(path)
-        model = cls(labels, {}, 0)
+        search = json.loads((path / SEARCH_RESULTS_FILE).read_text(encoding="utf-8"))
+        model = cls(labels, search["params"], search["seed"])
         model.pipeline = joblib.load(path / PIPELINE_FILE)
         model.thresholds = thresholds
+        model.best_, model.search_results_ = search["best"], search["results"]
         return model

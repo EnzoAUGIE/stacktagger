@@ -2,15 +2,22 @@
 
 from __future__ import annotations
 
+import json
+
+import mlflow
 import numpy as np
 import pytest
 from sklearn.feature_extraction.text import TfidfVectorizer
 
+from stacktagger import train as train_module
+from stacktagger.data.make_dataset import build_dataset
 from stacktagger.models import tfidf_linear
 from stacktagger.models.base import TagModel, predict_tags
 from stacktagger.models.context import ModelContext
 from stacktagger.models.registry import get_model_class
 from stacktagger.models.tfidf_linear import WORD_TOKEN_PATTERN, TfidfLinearModel
+from stacktagger.tracking import mlflow_run, tracking_uri
+from stacktagger.train import train_model
 
 LABELS = ["c#", "python", "jquery", "c"]
 KEYWORDS = {"c#": "c#", "python": "django", "jquery": "jquery", "c": "malloc"}
@@ -139,3 +146,119 @@ def test_save_then_load_without_context_predicts_identically(context, data, tmp_
     assert np.allclose(reloaded.predict_proba(titles), model.predict_proba(titles), atol=1e-6)
     assert np.array_equal(reloaded.thresholds, model.thresholds)
     assert np.array_equal(predict_tags(reloaded, titles), predict_tags(model, titles))
+
+
+# --- hyperparameter search on Val ---------------------------------------------------------------
+
+
+def test_fit_evaluates_every_classifier_and_c_candidate(context, data):
+    params = _params(classifiers=["logreg", "linear_svc_calibrated"], C=[0.3, 3.0])
+    model = _fitted(context, data, params)
+    assert [(r["classifier"], r["C"]) for r in model.search_results_] == [
+        ("logreg", 0.3),
+        ("logreg", 3.0),
+        ("linear_svc_calibrated", 0.3),
+        ("linear_svc_calibrated", 3.0),
+    ]
+    best_f1 = max(r["val_micro_f1"] for r in model.search_results_)
+    assert model.best_["val_micro_f1"] == best_f1
+
+
+def test_search_keeps_the_first_candidate_on_a_tie(context, data):
+    X_train, Y_train, X_val, Y_val = data
+    features = tfidf_linear.build_features(_params())
+    F_train, F_val = features.fit_transform(X_train), features.transform(X_val)
+    found = tfidf_linear.search_linear_head(
+        F_train,
+        Y_train,
+        F_val,
+        Y_val,
+        [("logreg", 1.0), ("logreg", 1.0)],
+        _params(),
+        np.asarray(context.threshold_grid),
+        context.default_threshold,
+    )
+    assert len(found.results) == 2
+    assert found.results[0]["val_micro_f1"] == found.results[1]["val_micro_f1"]
+    assert found.best is found.results[0]
+
+
+def test_unknown_classifier_is_rejected_with_an_explicit_message(context, data):
+    with pytest.raises(ValueError, match="knn"):
+        _fitted(context, data, _params(classifiers=["knn"]))
+
+
+def test_save_writes_the_search_results(context, data, tmp_path):
+    model = _fitted(context, data, _params(C=[0.3, 3.0]))
+    model.save(tmp_path / "m1")
+    saved = json.loads((tmp_path / "m1" / "search_results.json").read_text(encoding="utf-8"))
+    assert saved["results"] == model.search_results_
+    assert saved["best"] == model.best_
+
+
+def test_save_then_load_keeps_a_calibrated_svc_head(context, data, tmp_path):
+    model = _fitted(context, data, _params(classifiers=["linear_svc_calibrated"]))
+    assert model.best_["classifier"] == "linear_svc_calibrated"
+    titles = ["django malloc", "c# jquery", "nothing"]
+    model.save(tmp_path / "m1")
+
+    reloaded = TfidfLinearModel.load(tmp_path / "m1")
+
+    assert reloaded.context is None
+    assert np.allclose(reloaded.predict_proba(titles), model.predict_proba(titles), atol=1e-6)
+    assert np.array_equal(reloaded.thresholds, model.thresholds)
+    assert np.array_equal(predict_tags(reloaded, titles), predict_tags(model, titles))
+
+
+def test_fit_reads_no_file_so_it_cannot_reach_the_test_split(context, data):
+    # The context points to a project where `make data` was never run: fit only sees its
+    # Train and Val arguments.
+    assert not context.dataset_path.exists()
+    _fitted(context, data)
+
+
+# --- end to end through train_model -------------------------------------------------------------
+
+
+@pytest.fixture
+def m1_project(tmp_project):
+    """Mini project with a small logreg-only search (the mini CSV is too small for CV)."""
+    build_dataset(tmp_project)
+    models = {**tmp_project.models, "tfidf_linear": _params(C=[0.3, 1.0])}
+    return tmp_project.model_copy(update={"models": models})
+
+
+def test_train_model_reads_only_train_and_val(m1_project, monkeypatch):
+    requested: list[str] = []
+    real = train_module.load_split
+
+    def spy(cfg, name):
+        requested.append(name)
+        return real(cfg, name)
+
+    monkeypatch.setattr(train_module, "load_split", spy)
+    train_model("tfidf_linear", m1_project)
+    assert sorted(requested) == ["train", "val"]
+
+
+def test_fit_logs_the_search_to_the_active_mlflow_run(tmp_project, data):
+    cfg = tmp_project.model_copy(
+        update={"mlflow": tmp_project.mlflow.model_copy(update={"enabled": True})}
+    )
+    model = TfidfLinearModel(
+        LABELS, _params(C=[0.3, 1.0]), seed=0, context=ModelContext.from_config(cfg)
+    )
+    with mlflow_run(cfg, "train-tfidf_linear") as run:
+        model.fit(*data)
+        run_id = run.info.run_id
+
+    client = mlflow.MlflowClient(tracking_uri=tracking_uri(cfg))
+    metrics = client.get_run(run_id).data.metrics
+    assert set(metrics) == {"search/logreg_C0.3/val_micro_f1", "search/logreg_C1.0/val_micro_f1"}
+    assert metrics["search/logreg_C0.3/val_micro_f1"] == model.search_results_[0]["val_micro_f1"]
+
+
+def test_fit_without_active_mlflow_run_logs_nothing(context, data):
+    assert mlflow.active_run() is None
+    _fitted(context, data)
+    assert mlflow.active_run() is None
