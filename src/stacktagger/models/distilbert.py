@@ -320,11 +320,11 @@ class DistilBertModel:
         return self._scores(self._tokenizer, self._network, list(texts))
 
     def save(self, path: Path) -> None:
-        """Write weights and tokenizer (``hf/``), thresholds, params, seeds and history."""
+        """Write safetensors weights and tokenizer (``hf/``), thresholds, params, seeds, history."""
         if self._network is None:
             raise RuntimeError("DistilBertModel is not fitted: nothing to save")
         path.mkdir(parents=True, exist_ok=True)
-        self._network.save_pretrained(path / HF_DIR)
+        self._network.save_pretrained(path / HF_DIR, safe_serialization=True)
         self._tokenizer.save_pretrained(path / HF_DIR)
         save_labels_and_thresholds(path, self.labels, self.thresholds)
         _write_json(
@@ -351,8 +351,11 @@ class DistilBertModel:
         model.best_seed = meta["best_seed"]
         model.seed_results = json.loads((path / SEEDS_FILE).read_text(encoding="utf-8"))
         model.history = json.loads((path / HISTORY_FILE).read_text(encoding="utf-8"))
-        model._tokenizer = AutoTokenizer.from_pretrained(path / HF_DIR)
-        network = AutoModelForSequenceClassification.from_pretrained(path / HF_DIR)
+        # Local safetensors only: never the Hub, never a pickled .bin through torch.load.
+        model._tokenizer = AutoTokenizer.from_pretrained(path / HF_DIR, local_files_only=True)
+        network = AutoModelForSequenceClassification.from_pretrained(
+            path / HF_DIR, use_safetensors=True, local_files_only=True
+        )
         model._network = network.to("cpu").eval()
         return model
 
