@@ -1139,8 +1139,8 @@ def _experiments_lines(sources: ReportSources) -> list[str]:
         "",
         *_table(["Configuration", "Moyenne ± std", "Meilleure seed", "Durée (s)"], rows),
         "",
-        f"Critère fixé à l'avance : la moyenne des {n} seeds "
-        f"(« {exp.get('criterion_text', '')} »), pas la meilleure seed.",
+        f"- Critère, cité depuis l'issue : « {exp.get('criterion_text', '')} » (moyenne des "
+        f"{n} seeds, pas la meilleure seed).",
     ]
     retained = [c for c in configs if c.get("retained")]
     if configs and retained:
@@ -1148,16 +1148,16 @@ def _experiments_lines(sources: ReportSources) -> list[str]:
         best_seed = max(configs, key=lambda c: c.get("best_seed_val_micro_f1") or 0)
         if best_mean is retained[0]:
             lines.append(
-                f"La configuration retenue a la meilleure moyenne ({best_mean['mean']:{spec}})."
+                f"- La configuration retenue a la meilleure moyenne ({best_mean['mean']:{spec}})."
             )
         else:
             lines.append(
-                f"**Attention :** la configuration retenue n'a pas la meilleure moyenne "
+                f"- **Attention :** la configuration retenue n'a pas la meilleure moyenne "
                 f"({best_mean['config']} : {best_mean['mean']:{spec}})."
             )
         if best_seed is not retained[0]:
             lines.append(
-                f"La meilleure seed isolée ({best_seed['best_seed_val_micro_f1']:{spec}}, "
+                f"- La meilleure seed isolée ({best_seed['best_seed_val_micro_f1']:{spec}}, "
                 f"{best_seed['config']}) appartient à une configuration non retenue : "
                 "ce n'est pas le critère."
             )
@@ -1367,7 +1367,7 @@ def _figure_quality_latency(sources: ReportSources, path: Path) -> Path:
     positive = [v for v in latency.values() if v]
     floor = min(positive) / 2 if positive else 1  # log scale: zero latencies drawn at a floor
     fig, ax = plt.subplots(figsize=(7, 5))
-    for name in names:
+    for rank, name in enumerate(names):
         micro = _get(sources.test[name], *MICRO_F1)
         if micro is None:
             continue
@@ -1376,8 +1376,10 @@ def _figure_quality_latency(sources: ReportSources, path: Path) -> Path:
         yerr = [[micro - ci[0]], [ci[1] - micro]] if ci else None
         marker = "*" if name == sources.recommended else ("s" if name == sources.fallback else "o")
         ax.errorbar(x, micro, yerr=yerr, fmt=marker, markersize=10, capsize=4)
-        ax.annotate(_label(name, sources), (x, micro), textcoords="offset points", xytext=(6, 6))
+        offset = (8, 6) if rank % 2 == 0 else (8, -14)  # alternate: close points stay legible
+        ax.annotate(_label(name, sources), (x, micro), textcoords="offset points", xytext=offset)
     ax.set_xscale("log")
+    ax.set_xlim(floor / 2, max(positive or [floor]) * 20)  # room for the labels on the right
     ax.set_xlabel("Latence p50 sur 1 titre (ms, échelle log)")
     ax.set_ylabel("micro-F1 Test (IC95)")
     ax.set_title("Qualité vs latence (étoile : recommandé, carré : repli)")
