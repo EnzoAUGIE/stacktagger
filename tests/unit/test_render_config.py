@@ -6,6 +6,7 @@ No Docker daemon and no network: the files are read as text or parsed as YAML.
 from __future__ import annotations
 
 import importlib.util
+import re
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +16,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 RENDER_DIR = ROOT / "deploy" / "render"
 SERVING = RENDER_DIR / "serving.yaml"
+API_DOCKERFILE = RENDER_DIR / "api.Dockerfile"
 
 
 def _load_script(name: str):
@@ -26,6 +28,35 @@ def _load_script(name: str):
 
 def _yaml(path: Path) -> dict[str, Any]:
     return yaml.safe_load(path.read_text(encoding="utf-8"))
+
+
+def _instructions(dockerfile: Path) -> list[str]:
+    """Dockerfile instructions with line continuations joined and comments dropped."""
+    lines = [
+        line
+        for line in dockerfile.read_text(encoding="utf-8").splitlines()
+        if not line.lstrip().startswith("#")
+    ]
+    return [i.strip() for i in re.split(r"(?<!\\)\n", "\n".join(lines)) if i.strip()]
+
+
+def _env(dockerfile: Path) -> dict[str, str]:
+    """``KEY=value`` pairs of the ``ENV`` instructions."""
+    pairs: dict[str, str] = {}
+    for instruction in _instructions(dockerfile):
+        if instruction.startswith("ENV "):
+            pairs.update(re.findall(r'(\w+)=("[^"]*"|\S+)', instruction))
+    return pairs
+
+
+def _copy_sources(dockerfile: Path) -> list[str]:
+    return [
+        source
+        for copy in _instructions(dockerfile)
+        if copy.startswith("COPY ") and "--from=" not in copy
+        for source in copy.split()[1:-1]
+        if not source.startswith("--")
+    ]
 
 
 # --- serving.yaml and .dockerignore -----------------------------------------------------------
@@ -59,3 +90,52 @@ def test_render_serves_only_published_models():
 )
 def test_dockerignore_allows_what_the_render_images_copy(rule):
     assert rule in (ROOT / ".dockerignore").read_text(encoding="utf-8").splitlines()
+
+
+# --- api.Dockerfile -----------------------------------------------------------------------------
+
+
+def test_api_image_installs_the_serve_extra_without_torch():
+    code = "\n".join(_instructions(API_DOCKERFILE))
+    assert "uv export --frozen --no-dev --extra serve" in code
+    assert "--extra dl" not in code and "download.pytorch.org" not in code
+    assert "'torch', 'transformers', 'sentence_transformers'" in code  # build guard
+    assert "uv pip check" in code
+
+
+def test_api_image_import_guard_only_names_existing_modules():
+    """Depends on the onnx lot of T26 for ``stacktagger.models.encoder_onnx``."""
+    code = "\n".join(_instructions(API_DOCKERFILE))
+    modules = re.findall(r"\bstacktagger(?:\.\w+)+", code.split("PYTHONPATH=/build/src")[1])
+    assert "stacktagger.models.encoder_onnx" in modules
+    missing = [m for m in modules if importlib.util.find_spec(m) is None]
+    assert not missing
+
+
+def test_api_image_runs_as_non_root_and_downloads_the_models_at_startup():
+    instructions = _instructions(API_DOCKERFILE)
+    assert [i for i in instructions if i.startswith("USER ")][-1] == "USER 10001"
+    assert 'CMD ["python", "-m", "stacktagger.api.space"]' in instructions
+    env = _env(API_DOCKERFILE)
+    assert env["STACKTAGGER_ENCODER_BACKEND"] == "onnx"
+    assert env["STACKTAGGER_REQUIRE_HEALTHY"] == "1"
+    assert env["STACKTAGGER_MODELS_REPO"] == "EnzoAUGIE/stacktagger-models"
+    assert env["PORT"] == "10000"
+    assert "STACKTAGGER_MODELS_REVISION" not in env  # pinned in render.yaml only
+    assert "HF_HUB_OFFLINE" not in env
+    for name in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
+        assert env[name] == "1"
+
+
+def test_api_image_healthcheck_reads_the_port():
+    [check] = [i for i in _instructions(API_DOCKERFILE) if i.startswith("HEALTHCHECK ")]
+    assert "os.environ['PORT']" in check and "/health" in check
+
+
+@pytest.mark.parametrize("path", [API_DOCKERFILE], ids=["api"])
+def test_render_images_never_copy_models_data_or_secrets(path):
+    for source in _copy_sources(path):
+        parts = source.strip("./").split("/")
+        assert parts[0] not in {"models", "data", "mlruns"}, source
+        assert not parts[-1].startswith(".env") and source not in {".", "./"}
+    assert "HF_TOKEN" not in path.read_text(encoding="utf-8")
