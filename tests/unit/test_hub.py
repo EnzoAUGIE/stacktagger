@@ -19,6 +19,7 @@ from stacktagger.hub import (
     deploy_space,
     fetch_artifacts,
     list_artifacts,
+    list_revision_files,
     publish_artifacts,
 )
 
@@ -198,3 +199,43 @@ def test_hub_code_never_reads_or_names_a_token():
 @pytest.mark.parametrize("name", ["STACKTAGGER_MODELS_REPO", "STACKTAGGER_MODELS_REVISION"])
 def test_env_variable_names_are_stable(name):
     assert name in (hub.MODELS_REPO_ENV, hub.MODELS_REVISION_ENV)
+
+
+@pytest.mark.parametrize(
+    ("backend", "ignored", "kept"),
+    [
+        (
+            "onnx",
+            ["*/encoder/model.safetensors", "*/encoder/pytorch_model.bin"],
+            "*/encoder/onnx/*",
+        ),
+        ("torch", ["*/encoder/onnx/*"], "*/encoder/model.safetensors"),
+    ],
+)
+def test_fetch_skips_the_files_of_the_other_backend(tmp_project, backend, ignored, kept):
+    cfg = tmp_project.model_copy(
+        update={"encoder": tmp_project.encoder.model_copy(update={"backend": backend})}
+    )
+    seen: dict = {}
+    fetch_artifacts(
+        cfg,
+        ["minilm_linear"],
+        similarity=False,
+        repo_id="o/m",
+        revision="r",
+        downloader=lambda **kw: seen.update(kw),
+    )
+    assert set(ignored) <= set(seen["ignore_patterns"])
+    assert kept not in seen["ignore_patterns"]
+    assert "*/checkpoints/*" in seen["ignore_patterns"]
+
+
+def test_list_revision_files_is_a_read_only_listing():
+    class Api:
+        def list_repo_files(self, **kwargs):
+            self.kwargs = kwargs
+            return ["a", "b"]
+
+    api = Api()
+    assert list_revision_files("o/m", "abc", api=api) == ["a", "b"]
+    assert api.kwargs == {"repo_id": "o/m", "repo_type": "model", "revision": "abc"}
