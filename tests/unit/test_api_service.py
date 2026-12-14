@@ -329,3 +329,15 @@ def test_models_info_reads_version_size_and_test_metrics(tmp_path):
     assert distilbert.version is None
     assert distilbert.size_mb is None
     assert distilbert.test_metrics is None
+
+
+def test_models_info_size_excludes_the_training_checkpoints(tmp_path):
+    model_dir = tmp_path / "models" / "distilbert"
+    (model_dir / "checkpoints" / "seed-42").mkdir(parents=True)
+    (model_dir / "weights.bin").write_bytes(b"\0" * 500_000)
+    (model_dir / "checkpoints" / "seed-42" / "e0001.last.safetensors").write_bytes(b"\0" * 900_000)
+
+    service = _service(tmp_path, {"distilbert": _constant()}, default_model="distilbert")
+    service.checkpoints_dir = model_dir / "checkpoints"
+
+    assert service.models_info()[0].size_mb == pytest.approx(0.5, abs=0.01)

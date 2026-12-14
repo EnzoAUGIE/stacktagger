@@ -105,3 +105,8 @@ def test_search_section_only_holds_k_the_encoder_comes_from_minilm_linear(real_c
     assert real_config.search.k == 5
     assert set(type(real_config.search).model_fields) == {"k"}
     assert real_config.models["minilm_linear"]["encoder"]
+
+
+def test_distilbert_checkpoints_live_under_the_shipped_model_dir(tmp_path):
+    cfg = load_config(_write_project_config(tmp_path))
+    assert cfg.paths.distilbert_checkpoints == tmp_path / "models/distilbert/checkpoints"

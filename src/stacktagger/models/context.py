@@ -26,12 +26,14 @@ class ModelContext:
         default_threshold: ``thresholds.default``, used for tags that cannot be tuned.
         dataset_path: ``paths.dataset`` (processed dataset).
         embeddings_path: ``paths.embeddings`` (MiniLM embeddings cache).
+        checkpoints_dir: ``paths.distilbert_checkpoints``; ``None`` disables checkpointing.
     """
 
     threshold_grid: tuple[float, ...]
     default_threshold: float
     dataset_path: Path
     embeddings_path: Path
+    checkpoints_dir: Path | None = None
 
     @classmethod
     def from_config(cls, cfg: Config) -> ModelContext:
@@ -41,4 +43,5 @@ class ModelContext:
             default_threshold=cfg.thresholds.default,
             dataset_path=cfg.paths.dataset,
             embeddings_path=cfg.paths.embeddings,
+            checkpoints_dir=cfg.paths.distilbert_checkpoints,
         )

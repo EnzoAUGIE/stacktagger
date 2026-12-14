@@ -34,6 +34,7 @@ from stacktagger.api.schemas import (
 from stacktagger.config import Config
 from stacktagger.metrics import apply_thresholds
 from stacktagger.models.base import TagModel
+from stacktagger.models.checkpoint import dir_size_mb
 from stacktagger.models.registry import UnknownModelError, available_models, load_model
 from stacktagger.search.similarity import ENCODER_MODEL, INDEX_META_FILE, SimilarityIndex
 from stacktagger.train import TRAIN_META_FILE
@@ -104,10 +105,6 @@ def _elapsed_ms(start: float) -> float:
     return (time.perf_counter() - start) * 1000.0
 
 
-def _dir_size_mb(path: Path) -> float:
-    return sum(f.stat().st_size for f in path.rglob("*") if f.is_file()) / 1_000_000
-
-
 def _read_json(path: Path) -> dict[str, Any] | None:
     return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
 
@@ -140,6 +137,7 @@ class TaggingService:
         default_k: int,
         similarity_enabled: bool = True,
         similarity_reason: str = SIMILARITY_INDEX_FAILED,
+        checkpoints_dir: Path | None = None,
     ) -> None:
         self.models = dict(models)
         self.unavailable = dict(unavailable)
@@ -151,6 +149,7 @@ class TaggingService:
         self.default_k = default_k
         self.similarity_enabled = similarity_enabled
         self.similarity_reason = similarity_reason
+        self.checkpoints_dir = checkpoints_dir  # training checkpoints: not part of a model's size
 
     @classmethod
     def from_config(
@@ -188,6 +187,7 @@ class TaggingService:
             default_k=cfg.search.k,
             similarity_enabled=serving.similarity,
             similarity_reason=reason,
+            checkpoints_dir=cfg.paths.distilbert_checkpoints,
         )
 
     @staticmethod
@@ -280,7 +280,11 @@ class TaggingService:
                     name=name,
                     loaded=name in self.models,
                     version=meta.get("trained_at"),
-                    size_mb=_dir_size_mb(model_dir) if model_dir.is_dir() else None,
+                    size_mb=(
+                        dir_size_mb(model_dir, exclude=self.checkpoints_dir)
+                        if model_dir.is_dir()
+                        else None
+                    ),
                     test_metrics=_key_test_metrics(metrics) if metrics is not None else None,
                 )
             )

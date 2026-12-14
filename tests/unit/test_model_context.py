@@ -177,3 +177,9 @@ def test_registered_model_fit_without_context_raises_value_error(name, tmp_proje
     Y = np.array([[1, 0], [0, 1]])
     with pytest.raises(ValueError, match="ModelContext"):
         model.fit(["x", "y"], Y, ["x", "y"], Y)
+
+
+def test_checkpoints_dir_comes_from_the_config_and_defaults_to_none(real_config):
+    context = ModelContext.from_config(real_config)
+    assert context.checkpoints_dir == real_config.paths.distilbert_checkpoints
+    assert dataclasses.replace(context, checkpoints_dir=None).checkpoints_dir is None
