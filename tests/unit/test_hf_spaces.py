@@ -152,3 +152,9 @@ def test_upload_helper_is_a_dry_run_unless_push(tmp_path, monkeypatch):
     assert seen == [("o/s", False), ("o/s", True)]
     with pytest.raises(SystemExit):
         helper.main(["o/s=/does/not/exist"])
+
+
+def test_published_models_match_api_space_serving_config():
+    script = _load_script("publish_models_hf")
+    serving = yaml.safe_load((API_DIR / "serving.yaml").read_text(encoding="utf-8"))
+    assert serving["models"] == script.DEFAULT_MODELS
