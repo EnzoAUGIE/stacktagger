@@ -19,11 +19,17 @@ from stacktagger.app_client import (
     ApiClient,
     ApiError,
     ApiUnavailableError,
+    BatchSuggestion,
     HealthStatus,
     ModelSuggestion,
 )
 
-TAB_LABELS = ["Suggérer des tags", "Questions similaires", "Comparaison des modèles"]
+TAB_LABELS = [
+    "Suggérer des tags",
+    "Questions similaires",
+    "Comparaison des modèles",
+    "Prédiction par fichier",
+]
 EXAMPLES = [
     "How to parse JSON in Python with requests?",
     "jQuery ajax call returns undefined",
@@ -36,6 +42,9 @@ MAX_TOP_K = 10
 DEFAULT_K = 5
 MAX_K = 20
 REFERENCE_MODEL = "distilbert"  # latency reference of the recommendation box
+FILE_ERROR_STATUSES = (413, 415, 422)  # the API writes a readable detail (limits included)
+DEFAULT_MODEL_LABEL = "modèle par défaut de l'API"
+FILE_BATCH_KEY = "file_batch"  # last result, kept across the reruns of the download buttons
 VAL_UNAVAILABLE = "val indisponible (reports/val_metrics.json absent : lancez make val-summary)"
 WINNERS_CURSE = (
     "Malédiction du gagnant : choisir la configuration et les seuils sur Val gonfle le score "
@@ -163,6 +172,82 @@ def render_similar_tab(client: ApiClient) -> None:
     )
 
 
+def _file_model_choices(health: HealthStatus | None, recommended: str) -> list[str | None]:
+    """Loaded models, the recommended one first; ``None`` = the API default (health unknown)."""
+    if health is None or not health.models_loaded:
+        return [None]
+    loaded = list(health.models_loaded)
+    return sorted(loaded, key=lambda name: name != recommended)
+
+
+def _batch_table(batch: BatchSuggestion) -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            "Titre": [p.title for p in batch.predictions],
+            "Prédiction": [
+                ", ".join(p.predicted) or "aucun tag n'atteint son seuil" for p in batch.predictions
+            ],
+            "Suggestion": [
+                ", ".join(f"{t.tag} ({t.score:.2f})" for t in p.tags) for p in batch.predictions
+            ],
+        }
+    )
+
+
+def render_file_tab(client: ApiClient, recommended: str, health: HealthStatus | None) -> None:
+    """Upload a .csv / .txt of titles, show each title's Prediction and Suggestion."""
+    uploaded = st.file_uploader(
+        "Fichier de titres (.csv avec une colonne title, ou .txt, un titre par ligne)",
+        type=["csv", "txt"],
+        key="titles_file",
+    )
+    st.download_button(
+        "Télécharger un exemple",
+        app_client.example_csv(EXAMPLES),
+        file_name="titles_example.csv",
+        mime="text/csv",
+        key="download_example",
+    )
+    model = st.selectbox(
+        "Modèle",
+        _file_model_choices(health, recommended),
+        format_func=lambda name: DEFAULT_MODEL_LABEL if name is None else name,
+        key="file_model",
+    )
+    top_k = st.slider("Nombre de tags (top_k)", 1, MAX_TOP_K, DEFAULT_TOP_K, key="file_top_k")
+    if st.button("Prédire", type="primary", key="predict_file"):
+        st.session_state.pop(FILE_BATCH_KEY, None)
+        if uploaded is None:
+            st.warning("Choisissez d'abord un fichier.")
+        else:
+            try:
+                st.session_state[FILE_BATCH_KEY] = client.predict_file(
+                    uploaded.name, uploaded.getvalue(), model=model, top_k=top_k
+                )
+            except ApiUnavailableError as exc:
+                st.error(str(exc))
+            except ApiError as exc:
+                if exc.status_code in FILE_ERROR_STATUSES:
+                    st.error(exc.detail)
+                else:
+                    _show_api_error(exc)
+    batch = st.session_state.get(FILE_BATCH_KEY)
+    if batch is None:
+        return
+    st.caption(
+        f"modèle : {batch.model} · {batch.n_titles} titres · latence du lot : "
+        f"{batch.latency_ms:.1f} ms"
+    )
+    st.dataframe(_batch_table(batch), hide_index=True)
+    st.download_button(
+        "Télécharger les résultats (CSV)",
+        app_client.results_to_csv(batch),
+        file_name="stacktagger_results.csv",
+        mime="text/csv",
+        key="download_results",
+    )
+
+
 def _quality_latency_chart(comparison: app_reports.Comparison, recommended: str) -> alt.Chart:
     points = pd.DataFrame(
         [
@@ -264,13 +349,15 @@ def main() -> None:
     client = app_client.client_from_env()
     health = render_sidebar(client)
     recommended = health.default_model if health else app_reports.RECOMMENDED_MODEL
-    suggest, similar, comparison = st.tabs(TAB_LABELS)
+    suggest, similar, comparison, by_file = st.tabs(TAB_LABELS)
     with suggest:
         render_suggest_tab(client, recommended)
     with similar:
         render_similar_tab(client)
     with comparison:
         render_comparison_tab(app_reports.reports_dir_from_env(), recommended)
+    with by_file:
+        render_file_tab(client, recommended, health)
 
 
 main()
