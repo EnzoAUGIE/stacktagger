@@ -18,6 +18,8 @@ RENDER_DIR = ROOT / "deploy" / "render"
 SERVING = RENDER_DIR / "serving.yaml"
 API_DOCKERFILE = RENDER_DIR / "api.Dockerfile"
 UI_DOCKERFILE = RENDER_DIR / "ui.Dockerfile"
+BLUEPRINT = ROOT / "render.yaml"
+SERVICES = {"stacktagger-api": "/health", "stacktagger-ui": "/_stcore/health"}
 
 
 def _load_script(name: str):
@@ -171,3 +173,47 @@ def test_ui_image_hides_tracebacks_and_has_no_default_api_url():
     assert env["REPORTS_DIR"] == "/app/reports"
     assert "API_URL" not in env
     assert "ShowErrorDetailsConfigOptions" in UI_DOCKERFILE.read_text(encoding="utf-8")
+
+
+# --- render.yaml ---------------------------------------------------------------------------------
+
+
+def _services() -> dict[str, dict[str, Any]]:
+    return {s["name"]: s for s in _yaml(BLUEPRINT)["services"]}
+
+
+def _env_vars(name: str) -> dict[str, dict[str, Any]]:
+    return {v["key"]: v for v in _services()[name]["envVars"]}
+
+
+def test_blueprint_declares_two_free_docker_web_services():
+    services = _services()
+    assert set(services) == set(SERVICES)
+    assert "previews" not in _yaml(BLUEPRINT)
+    for name, service in services.items():
+        assert service["type"] == "web" and service["runtime"] == "docker", name
+        assert service["plan"] == "free"
+        assert service["branch"] == "main"
+        assert service["autoDeployTrigger"] == "checksPass"
+        assert "autoDeploy" not in service and "previews" not in service
+        assert service["healthCheckPath"] == SERVICES[name]
+        assert service["dockerContext"] == "."
+        assert (ROOT / service["dockerfilePath"]).is_file()
+
+
+def test_blueprint_pins_the_models_revision():
+    env = _env_vars("stacktagger-api")
+    assert env["STACKTAGGER_MODELS_REPO"]["value"] == "EnzoAUGIE/stacktagger-models"
+    assert re.fullmatch(r"[0-9a-f]{40}", env["STACKTAGGER_MODELS_REVISION"]["value"])
+
+
+def test_blueprint_asks_for_the_public_api_url():
+    assert _env_vars("stacktagger-ui") == {"API_URL": {"key": "API_URL", "sync": False}}
+
+
+def test_blueprint_holds_no_secret_value():
+    for name in SERVICES:
+        for key, variable in _env_vars(name).items():
+            if re.search(r"TOKEN|KEY|SECRET|PASSWORD", key):
+                assert "value" not in variable, key
+    assert not re.search(r"hf_[A-Za-z0-9]{20,}", BLUEPRINT.read_text(encoding="utf-8"))
