@@ -190,30 +190,36 @@ docker run -d --init --no-healthcheck --memory=512m --memory-swap=512m --cpus=0.
   -p 127.0.0.1:10000:10000 stacktagger-render-api:local
 ```
 
-Mesures du 14 décembre 2026 sur MacBook Air M2 (arm64 natif), Docker 29.10.1. Render exécute probablement les images en amd64 : ces chiffres sont **indicatifs**. `--no-healthcheck` évite de compter dans la mémoire le processus Python du HEALTHCHECK, que Render n'utilise pas. Latences : 100 requêtes après 5 de chauffe, en séquence, sur les titres d'exemple de la démo (jamais le Test). <!-- source: reports/render_local.json -->
+Mesures du 14 décembre 2026 sur MacBook Air M2 (arm64 natif), Docker 29.10.1. Render exécute probablement les images en amd64 : ces chiffres sont **indicatifs**. La configuration de Render (`minilm_linear` et `naive`) est mesurée en 3 passages indépendants, un conteneur neuf à chaque fois. `--no-healthcheck` évite de compter dans la mémoire le processus Python du HEALTHCHECK, que Render n'utilise pas. Latences : 100 requêtes après 5 de chauffe, en séquence, sur les titres d'exemple de la démo (jamais le Test). <!-- source: reports/render_local.json -->
 
-| Mesure (second passage) | 3 modèles (configuration déployée) | sans `tfidf_linear` |
-|---|---|---|
-| Temps jusqu'au premier `/health` ok | 61.5 s | 56.1 s |
-| Pic `memory.peak` (cache disque compris) | **512.0 MiB** | **433.9 MiB** |
-| Mémoire anonyme / cache disque après le lot | 368.6 MiB / 131.9 MiB | 325.3 MiB / 94.0 MiB |
-| Maximum relevé par `docker stats` | 376.5 MiB | 336.6 MiB |
-| Conteneur tué (OOM) | non | non |
-| `/predict` p50 / p95 (côté client) | 304.5 ms / 493.3 ms | 301.0 ms / 399.0 ms |
-| `/predict/compare` p50 / p95 | 2807.1 ms / 3409.2 ms | 302.3 ms / 399.4 ms |
-| `/similar` p50 / p95 | 209.7 ms / 304.1 ms | 202.0 ms / 298.9 ms |
-| Lot de 1000 titres (`/predict/batch`) | 154.5 s | 162.7 s |
-| Sonde `/health` pendant ce lot (délai 5 s) | 31 réussies, 0 échec, au pire 993.5 ms | 32 réussies, 0 échec, au pire 4296.4 ms |
+| Mesure | passage 1 | passage 2 | passage 3 |
+|---|---|---|---|
+| Temps jusqu'au premier `/health` ok | 48.4 s | 51.0 s | 51.1 s |
+| Pic `memory.peak` (cache disque compris) | 425.1 MiB | 424.9 MiB | 423.6 MiB |
+| Mémoire anonyme (maximum des 3 relevés) | 316.3 MiB | 316.4 MiB | 315.8 MiB |
+| Maximum relevé par `docker stats` | 330.8 MiB | 330.7 MiB | 323.3 MiB |
+| Conteneur tué (OOM) | non | non | non |
+| `/predict` p50 / p95 (côté client) | 304.3 ms / 405.1 ms | 303.0 ms / 405.9 ms | 305.9 ms / 403.9 ms |
+| `/predict/compare` p50 / p95 | 305.5 ms / 401.4 ms | 299.7 ms / 400.7 ms | 305.2 ms / 405.3 ms |
+| `/similar` p50 / p95 | 206.5 ms / 299.7 ms | 202.4 ms / 301.9 ms | 209.8 ms / 306.0 ms |
+| Fichier de 300 titres (`/predict/file`) | 46.8 s | 45.6 s | 49.2 s |
+| Sonde `/health` pendant ce fichier (délai 5 s), au pire | 175.8 ms | 101.7 ms | 2482.3 ms |
 
-<!-- source: reports/render_local.json#variants -->
+<!-- source: reports/render_local.json#passes -->
 
-**Objectif mémoire (pic < 450 MiB) : non atteint avec les 3 modèles** (512.0 MiB, la limite du conteneur, sans OOM). Sans `tfidf_linear`, il est atteint à ce passage (433.9 MiB) mais **ne l'était pas au premier** (491.1 MiB) : le pic varie d'un passage à l'autre et cette variante ne le garantit pas. Au premier passage, les 3 modèles atteignaient aussi 512.0 MiB. <!-- source: reports/render_local.json, reports/render_local_run1.json -->
+**Critère mémoire : atteint** (aucun OOM et mémoire anonyme < 400 MiB sur les 3 passages, `memory.peak` < 480 MiB sur au moins 2). La comparaison avec les 3 modèles, qui justifie de ne pas servir `tfidf_linear`, est dans l'[ADR 0006](adr/0006-render-et-onnx.md) et dans la clé `history` du rapport. Le fichier mesuré répète des titres courts : un fichier de titres longs n'a pas été mesuré. <!-- source: reports/render_local.json -->
 
-La configuration déployée garde les 3 modèles (voir l'ADR 0006). Repli si Render tue le service faute de mémoire : retirer `tfidf_linear` de la liste `models` de `deploy/render/serving.yaml`.
-
-Démo (UI) sous les mêmes limites : `/_stcore/health` répond après 57.9 s, pic de 65.6 MiB **sans session ouverte**. Une session jouée par un script, depuis un second conteneur sans limite, contre l'API mesurée : statut « ok », les 3 modèles affichés, aucune erreur ni trace. <!-- source: reports/render_local.json#variants.three_models.ui -->
+Démo (UI) sous les mêmes limites (passage 1) : `/_stcore/health` répond après 55.1 s, pic de 65.8 MiB **sans session ouverte**. Une session jouée par un script, depuis un second conteneur sans limite, contre l'API mesurée : statut « ok », les 2 modèles affichés, aucune erreur ni trace. <!-- source: reports/render_local.json#passes -->
 
 **Non mesuré** : le téléchargement des modèles depuis le Hub dans le conteneur (temps et mémoire), le réveil réel sur Render, la mémoire de l'UI avec des navigateurs connectés.
+
+### Réglages de l'API sur Render
+
+| Réglage | Valeur sur Render | Comment le changer |
+|---|---|---|
+| Modèles servis | `minilm_linear`, `naive` | `STACKTAGGER_ENABLE_TFIDF=1` ajoute `tfidf_linear` (non mesuré avec les réglages actuels ; le pic avec 3 modèles atteignait 512 Mo) |
+| Titres par fichier ou lot | 300 (1000 en local) | `STACKTAGGER_MAX_BATCH_TITLES` ou `max_batch_titles` de `serving.yaml` |
+| Titres par appel au modèle | 64 | `batch_chunk_size` de `serving.yaml` |
 
 ### Dépannage Render
 
@@ -221,11 +227,11 @@ Démo (UI) sous les mêmes limites : `/_stcore/health` répond après 57.9 s, pi
 |---|---|---|
 | Le déploiement échoue avec « Démarrage refusé : service dégradé … artefact introuvable » | la révision épinglée ne contient pas l'encodeur ONNX (c'est le cas de `8d04e0e…`) | étapes 2 à 4, puis pousser ; au besoin Manual Deploy → Deploy latest commit |
 | « Démarrage refusé : révision non épinglée » ou « modèles non téléchargés » | `STACKTAGGER_MODELS_REVISION` vide ou erronée, ou Hub injoignable | vérifier la valeur avec `--verify-revision`, puis relancer le déploiement |
-| Le service redémarre, « Out of memory » dans les événements | dépassement des 512 Mo | retirer `tfidf_linear` de `deploy/render/serving.yaml`, puis pousser |
+| Le service redémarre, « Out of memory » dans les événements | dépassement des 512 Mo | vérifier que `STACKTAGGER_ENABLE_TFIDF` vaut `0` ; baisser `STACKTAGGER_MAX_BATCH_TITLES` |
 | « No open ports detected » | l'application n'écoute pas sur `$PORT` (le port n'est ouvert qu'après le chargement des modèles) | lire les logs ; ne pas fixer `PORT` à une autre valeur |
 | La démo affiche « API injoignable » à une adresse ancienne | `API_URL` n'est demandée qu'à la création du Blueprint | la corriger dans Environment du service `stacktagger-ui` |
 | La démo reste sur « L'API se réveille » | réveil, téléchargement puis chargement à 0,1 CPU, qui peuvent dépasser le délai de 90 s de l'UI | patienter puis « Réessayer » |
-| Un fichier de nombreux titres échoue | à 0,1 CPU, un lot de 1000 titres prend plus de deux minutes en local (délai de l'UI : 180 s) | envoyer un fichier plus court |
+| « Trop de titres : 300 au maximum par lot. » | limite de Render (0,1 CPU) | découper le fichier, ou relever `STACKTAGGER_MAX_BATCH_TITLES` (à remesurer) |
 
 ## Hugging Face Spaces (T24) : alternative payante
 

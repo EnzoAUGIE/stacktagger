@@ -14,6 +14,8 @@ from typing import Any
 import pytest
 import yaml
 
+from stacktagger import app_client
+
 ROOT = Path(__file__).resolve().parents[2]
 RENDER_DIR = ROOT / "deploy" / "render"
 SERVING = RENDER_DIR / "serving.yaml"
@@ -237,10 +239,33 @@ def test_blueprint_holds_no_secret_value():
     assert not re.search(r"hf_[A-Za-z0-9]{20,}", BLUEPRINT.read_text(encoding="utf-8"))
 
 
+# --- measured report ------------------------------------------------------------------------------
+
+
+def _measured() -> dict[str, Any]:
+    return json.loads((ROOT / "reports" / "render_local.json").read_text(encoding="utf-8"))
+
+
+def test_the_measured_configuration_meets_the_memory_criterion():
+    report, script = _measured(), _load_script("measure_render")
+    assert report["result"] == script.evaluate_criterion(report["passes"])
+    assert report["result"]["met"] is True
+    served, limit = _yaml(SERVING)["models"], _yaml(SERVING)["max_batch_titles"]
+    assert len({p["container_id"] for p in report["passes"]}) == 3
+    for one_pass in report["passes"]:
+        assert one_pass["health"]["models_loaded"] == served
+        assert one_pass["largest_batch"]["n_titles_answered"] == limit
+
+
+def test_the_demo_waits_longer_than_the_largest_file_measured_on_render():
+    slowest = max(p["largest_batch"]["seconds"] for p in _measured()["passes"])
+    assert slowest < app_client.FILE_TIMEOUT_S
+
+
 # --- documented figures --------------------------------------------------------------------------
 
 MEASURED = re.compile(r"(?<![\w.,])(\d+\.\d+) (MiB|ms|s)\b")
-SOURCES = ("render_local.json", "render_local_run1.json", "onnx_parity.json")
+SOURCES = ("render_local.json", "onnx_parity.json")
 
 
 def _numbers(value: Any) -> set[float]:
