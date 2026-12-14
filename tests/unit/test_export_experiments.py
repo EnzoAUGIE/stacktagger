@@ -140,3 +140,35 @@ def test_fetch_comments_calls_gh_api_on_the_issue(monkeypatch):
     monkeypatch.setattr(export_experiments.subprocess, "run", fake_run)
     assert export_experiments.fetch_comments(8) == [COMMENT]
     assert calls == [["gh", "api", "repos/{owner}/{repo}/issues/8/comments"]]
+
+
+@pytest.mark.parametrize("bad", ["8; rm -rf /", "-1", "0", "8.5", " 8", "../8", "", "٣", "9" * 12])
+def test_issue_number_must_be_a_strict_positive_integer(bad, capsys):
+    with pytest.raises(SystemExit):
+        export_experiments.main(["--issue", bad])
+    assert "issue number" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("bad", ["8; id", 0, -3, True, "x"])
+def test_fetch_comments_refuses_anything_but_an_integer_issue(bad, monkeypatch):
+    def fake_run(*args, **kwargs):
+        raise AssertionError("gh must not be called")
+
+    monkeypatch.setattr(export_experiments.subprocess, "run", fake_run)
+    with pytest.raises(Exception, match="issue number"):
+        export_experiments.fetch_comments(bad)
+
+
+def test_gh_is_called_with_an_argument_list_and_no_shell(monkeypatch):
+    seen = {}
+
+    class Done:
+        stdout = "[]"
+
+    def fake_run(args, **kwargs):
+        seen.update(args=args, **kwargs)
+        return Done()
+
+    monkeypatch.setattr(export_experiments.subprocess, "run", fake_run)
+    export_experiments.fetch_comments(12)
+    assert isinstance(seen["args"], list) and seen["shell"] is False

@@ -165,3 +165,20 @@ def test_split_stats_are_computed_from_data_processed(report_project, monkeypatc
     assert 0 < stats.p_at_k_ceiling <= 1
     # The fixtures report 100 Test questions, the mini split has far fewer.
     assert any("n_test" in w for w in sources.warnings), sources.warnings
+
+
+def test_log_message_is_neutralised_but_the_report_warning_is_kept(caplog):
+    from stacktagger import report
+
+    warnings: list[str] = []
+    message = "a.json illisible\nFAKE ERROR forged\r\x1b[31m tab\there é → ok"
+    with caplog.at_level(logging.WARNING, logger=report.logger.name):
+        report._warn(warnings, message)
+
+    assert warnings == [message]  # comparison.md keeps the original text
+    record = caplog.records[-1]
+    logged = record.getMessage()
+    assert "\n" not in logged and "\r" not in logged and "\x1b" not in logged
+    assert "\\n" in logged and "\\r" in logged and "\\x1b" in logged
+    assert "é → ok" in logged  # printable non-ASCII characters are untouched
+    assert record.args == (record.args[0],) and record.msg == "%s"
