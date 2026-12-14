@@ -55,6 +55,7 @@ COPY --chown=10001:10001 reports/metrics/ ./reports/metrics/
 # Pas de HF_HUB_OFFLINE (téléchargement au démarrage) ni de révision par défaut (render.yaml).
 # STACKTAGGER_MODELS_REPO="" saute le téléchargement (modèles montés dans /app/models).
 # Un thread par bibliothèque de calcul : le plan Free de Render n'a que 0,1 CPU.
+# MALLOC_MMAP_THRESHOLD_ fixe : glibc rend au système les gros tampons d'une inférence.
 ENV PATH="/opt/venv/bin:${PATH}" \
     PYTHONPATH=/app/src \
     STACKTAGGER_CONFIG=/app/configs/config.yaml \
@@ -70,6 +71,7 @@ ENV PATH="/opt/venv/bin:${PATH}" \
     OPENBLAS_NUM_THREADS=1 \
     MKL_NUM_THREADS=1 \
     MALLOC_ARENA_MAX=2 \
+    MALLOC_MMAP_THRESHOLD_=131072 \
     HF_HOME=/tmp/hf \
     HF_HUB_DISABLE_TELEMETRY=1 \
     PYTHONWARNINGS=ignore::UserWarning:multiprocessing.resource_tracker

@@ -125,6 +125,8 @@ def test_default_runtime_is_torch(tmp_project):
         backend=tmp_project.encoder.backend,
         onnx_file=tmp_project.encoder.onnx.file,
         intra_op_threads=tmp_project.encoder.onnx.intra_op_threads,
+        max_batch_tokens=tmp_project.encoder.onnx.max_batch_tokens,
+        cpu_mem_arena=tmp_project.encoder.onnx.cpu_mem_arena,
     )
 
 
@@ -137,13 +139,15 @@ def test_load_encoder_torch_is_the_offline_sentence_encoder(fake_st, tmp_path):
 
 def test_load_encoder_onnx_builds_an_onnx_encoder(tmp_path):
     directory = write_fake_onnx_encoder(tmp_path / "encoder", onnx_file="model_int8.onnx")
-    encoder = _load(directory, "onnx", onnx_file="model_int8.onnx", intra_op_threads=2)
+    bounds = {"max_batch_tokens": 99, "cpu_mem_arena": False}
+    encoder = _load(directory, "onnx", onnx_file="model_int8.onnx", intra_op_threads=2, **bounds)
     assert isinstance(encoder, OnnxEncoder)
     assert (encoder.onnx_file, encoder.batch_size, encoder.intra_op_threads) == (
         "model_int8.onnx",
         3,
         2,
     )
+    assert (encoder.max_batch_tokens, encoder.cpu_mem_arena) == (99, False)
 
 
 @pytest.mark.parametrize("backend", ["torch", "onnx"])

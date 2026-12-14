@@ -112,6 +112,8 @@ class EncoderRuntime:
     backend: Literal["torch", "onnx"] = "torch"
     onnx_file: str | None = None
     intra_op_threads: int = 1
+    max_batch_tokens: int | None = None  # padded tokens of one inference; None: no bound
+    cpu_mem_arena: bool = True
 
     @classmethod
     def from_config(cls, cfg: Config) -> EncoderRuntime:
@@ -120,6 +122,8 @@ class EncoderRuntime:
             backend=cfg.encoder.backend,
             onnx_file=cfg.encoder.onnx.file,
             intra_op_threads=cfg.encoder.onnx.intra_op_threads,
+            max_batch_tokens=cfg.encoder.onnx.max_batch_tokens,
+            cpu_mem_arena=cfg.encoder.onnx.cpu_mem_arena,
         )
 
 
@@ -148,4 +152,6 @@ def load_encoder(
         batch_size=batch_size,
         normalize=normalize,
         intra_op_threads=runtime.intra_op_threads,
+        max_batch_tokens=runtime.max_batch_tokens,
+        cpu_mem_arena=runtime.cpu_mem_arena,
     )

@@ -126,6 +126,8 @@ class OnnxConfig(_Section):
     file: str
     opset: int
     intra_op_threads: int
+    max_batch_tokens: int  # padded tokens of one inference (bounds the memory)
+    cpu_mem_arena: bool
     max_micro_f1_delta: float
 
     @model_validator(mode="after")
@@ -134,6 +136,8 @@ class OnnxConfig(_Section):
             raise ValueError("encoder.onnx.opset must be >= 1")
         if self.intra_op_threads < 1:
             raise ValueError("encoder.onnx.intra_op_threads must be >= 1")
+        if self.max_batch_tokens < 1:
+            raise ValueError("encoder.onnx.max_batch_tokens must be >= 1")
         if self.max_micro_f1_delta <= 0:
             raise ValueError("encoder.onnx.max_micro_f1_delta must be > 0")
         return self

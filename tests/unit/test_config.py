@@ -147,7 +147,13 @@ def test_invalid_encoder_backend_in_the_environment_is_rejected(monkeypatch):
 
 @pytest.mark.parametrize(
     "override",
-    [{"intra_op_threads": 0}, {"max_micro_f1_delta": 0}, {"opset": 0}, {"unknown": 1}],
+    [
+        {"intra_op_threads": 0},
+        {"max_batch_tokens": 0},
+        {"max_micro_f1_delta": 0},
+        {"opset": 0},
+        {"unknown": 1},
+    ],
 )
 def test_invalid_onnx_settings_are_rejected(tmp_path, override):
     with pytest.raises(ValueError):

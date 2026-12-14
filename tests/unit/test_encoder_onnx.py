@@ -5,6 +5,9 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 import pytest
@@ -193,3 +196,85 @@ def test_serving_minilm_with_onnx_never_imports_torch(tmp_project):
 
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip().splitlines()[-1] == "[]"
+
+
+# --- bounded memory of an inference (T26) ------------------------------------------------------
+
+
+def _spy_on_runs(monkeypatch, *, hold: float = 0.0) -> dict:
+    """Shapes fed to the ONNX session, and the most ``run`` calls seen at the same time."""
+    import onnxruntime
+
+    seen: dict = {"shapes": [], "running": 0, "most_at_once": 0, "options": None}
+    real = onnxruntime.InferenceSession
+    guard = threading.Lock()
+
+    class Spy:
+        def __init__(self, path, sess_options=None, providers=None):
+            seen["options"] = sess_options
+            self.session = real(path, sess_options=sess_options, providers=providers)
+
+        def get_inputs(self):
+            return self.session.get_inputs()
+
+        def run(self, names, feeds):
+            with guard:
+                seen["shapes"].append(feeds["input_ids"].shape)
+                seen["running"] += 1
+                seen["most_at_once"] = max(seen["most_at_once"], seen["running"])
+            time.sleep(hold)
+            with guard:
+                seen["running"] -= 1
+            return self.session.run(names, feeds)
+
+    monkeypatch.setattr(onnxruntime, "InferenceSession", Spy)
+    return seen
+
+
+# Token counts with [CLS] and [SEP]: 3, 3, 8, 3, 3, 3.
+MIXED = ["django", "jquery", "how to fix error list loop", "malloc", "list", "loop"]
+
+
+def test_an_inference_never_exceeds_the_padded_token_budget(encoder_dir, monkeypatch):
+    seen = _spy_on_runs(monkeypatch)
+    _load(encoder_dir, max_batch_tokens=10).encode(MIXED)
+    assert seen["shapes"] == [(2, 3), (1, 8), (3, 3)]
+    assert all(rows * length <= 10 for rows, length in seen["shapes"])
+
+
+def test_the_title_count_still_bounds_an_inference(encoder_dir, monkeypatch):
+    seen = _spy_on_runs(monkeypatch)
+    _load(encoder_dir, batch_size=2, max_batch_tokens=1000).encode(MIXED)
+    assert [rows for rows, _ in seen["shapes"]] == [2, 2, 2]
+
+
+def test_a_title_longer_than_the_budget_is_encoded_alone_and_not_truncated(
+    encoder_dir, monkeypatch
+):
+    seen = _spy_on_runs(monkeypatch)
+    out = _load(encoder_dir, normalize=False, max_batch_tokens=4).encode(MIXED[1:4])
+    assert seen["shapes"] == [(1, 3), (1, 8), (1, 3)]
+    assert np.allclose(out[1], _mean_of("how", "to", "fix", "error", "list", "loop"), atol=1e-6)
+
+
+def test_the_token_budget_changes_neither_the_vectors_nor_their_order(encoder_dir):
+    whole = _load(encoder_dir).encode(MIXED)
+    budgeted = _load(encoder_dir, max_batch_tokens=7).encode(MIXED)
+    assert np.allclose(whole, budgeted, atol=1e-6)
+
+
+def test_concurrent_calls_run_one_inference_at_a_time(encoder_dir, monkeypatch):
+    seen = _spy_on_runs(monkeypatch, hold=0.02)
+    encoder = _load(encoder_dir, batch_size=2)
+    encoder.encode(["django"])
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(encoder.encode, [MIXED] * 4))
+    assert seen["most_at_once"] == 1
+    assert all(np.allclose(result, results[0]) for result in results)
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_the_cpu_memory_arena_can_be_disabled(encoder_dir, monkeypatch, enabled):
+    seen = _spy_on_runs(monkeypatch)
+    _load(encoder_dir, cpu_mem_arena=enabled).encode(["django"])
+    assert seen["options"].enable_cpu_mem_arena is enabled

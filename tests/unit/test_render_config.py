@@ -147,6 +147,10 @@ def test_api_image_runs_as_non_root_and_downloads_the_models_at_startup():
     assert env["TOKENIZERS_PARALLELISM"] == "false"
     assert env["RAYON_NUM_THREADS"] == "1"
     assert env["MALLOC_ARENA_MAX"] == "2"
+    # A fixed mmap threshold: glibc gives the activations of an inference back to the system.
+    assert env["MALLOC_MMAP_THRESHOLD_"] == "131072"
+    onnx = _yaml(ROOT / "configs" / "config.yaml")["encoder"]["onnx"]
+    assert onnx["max_batch_tokens"] == 1024 and onnx["cpu_mem_arena"] is False
     assert _yaml(ROOT / "configs" / "config.yaml")["encoder"]["onnx"]["intra_op_threads"] == 1
 
 

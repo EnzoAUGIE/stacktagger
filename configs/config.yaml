@@ -60,6 +60,8 @@ encoder:                            # exécution de l'encodeur MiniLM (T26)
     file: model.onnx                # fp32 : int8 hors tolérance (reports/onnx_parity.json)
     opset: 17                       # export TorchScript (make export-onnx)
     intra_op_threads: 1
+    max_batch_tokens: 1024          # tokens (padding compris) d'une inférence : borne la mémoire
+    cpu_mem_arena: false            # arène d'ONNX Runtime : garde la mémoire après une inférence
     max_micro_f1_delta: 0.002       # |micro-F1 Val ONNX - torch| maximal
 
 models:
