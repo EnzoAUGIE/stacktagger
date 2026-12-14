@@ -1,16 +1,16 @@
 .DEFAULT_GOAL := help
 .PHONY: help setup setup-extra data train-baseline train-bert train-bert-resume index evaluate report val-summary experiments-summary error-analysis all mlflow serve app \
-	test test-slow cov lint format docker docker-down docker-logs export-onnx
+	test test-slow cov lint format docker docker-down docker-logs export-onnx onnx-parity
 
 help: ## Liste les cibles disponibles
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-16s %s\n", $$1, $$2}'
 
-setup: ## Installe les dépendances (dl, app, dev) et vérifie l'architecture
-	uv sync --extra dl --extra app --extra dev
+setup: ## Installe les dépendances (dl, app, dev, serve) et vérifie l'architecture
+	uv sync --extra dl --extra app --extra dev --extra serve
 	@uv run python -c "import platform, torch; a = platform.machine(); print('architecture:', a, '| mps:', torch.backends.mps.is_available()); print('ATTENTION: architecture non arm64 (Rosetta ?)' if a != 'arm64' else '')"
 
 setup-extra: ## Installe aussi l'extra « extra » (BERTopic, ONNX)
-	uv sync --extra dl --extra app --extra dev --extra extra
+	uv sync --extra dl --extra app --extra dev --extra serve --extra extra
 
 data: ## Construit data/processed/ (dataset, labels, splits)
 	uv run python -m stacktagger.data.make_dataset
@@ -79,5 +79,8 @@ docker-down: ## Arrête et supprime les conteneurs (T12)
 docker-logs: ## Suit les logs des conteneurs (T12)
 	docker compose logs -f
 
-export-onnx: ## Export ONNX (T18, stretch)
-	@echo "Pas encore implémenté (T18)"; exit 1
+export-onnx: ## Exporte l'encodeur MiniLM en ONNX (fp32 + int8 candidat, T26, extras dl et serve)
+	uv run python scripts/export_onnx.py
+
+onnx-parity: ## Parité ONNX / torch sur Val vers reports/onnx_parity.json (T26)
+	uv run python -m stacktagger.onnx_parity
