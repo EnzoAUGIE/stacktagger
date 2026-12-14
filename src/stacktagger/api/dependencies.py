@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -46,6 +47,10 @@ logger = logging.getLogger(__name__)
 
 Loader = Callable[[str, Config], TagModel]
 
+ENABLE_TFIDF_ENV = "STACKTAGGER_ENABLE_TFIDF"
+MAX_BATCH_TITLES_ENV = "STACKTAGGER_MAX_BATCH_TITLES"
+OPTIONAL_MODEL = "tfidf_linear"  # the model ``ENABLE_TFIDF_ENV`` switches
+
 REASON_ARTEFACT_MISSING = "artefact introuvable"
 REASON_DEPENDENCY_MISSING = "dépendance manquante (extra dl)"
 REASON_LOAD_FAILED = "échec du chargement"
@@ -73,6 +78,7 @@ class ServingConfig(BaseModel):
     log_level: str
     max_upload_bytes: int
     max_batch_titles: int
+    batch_chunk_size: int  # titles per model call of a batch (bounds the peak memory)
     cors_origins: list[str] = []  # browser origins allowed to call the API; [] = no CORS (T24)
 
     @model_validator(mode="after")
@@ -85,7 +91,7 @@ class ServingConfig(BaseModel):
 
     @model_validator(mode="after")
     def _check_limits(self) -> ServingConfig:
-        for name in ("max_upload_bytes", "max_batch_titles"):
+        for name in ("max_upload_bytes", "max_batch_titles", "batch_chunk_size"):
             if getattr(self, name) < 1:
                 raise ValueError(f"{name} must be >= 1")
         return self
@@ -96,9 +102,35 @@ class ServingConfig(BaseModel):
 
 
 def load_serving_config(cfg: Config) -> ServingConfig:
-    """Read and validate ``paths.serving``."""
+    """Read ``paths.serving``, apply the deployment settings of the environment, validate.
+
+    Environment (documented exception to rule 6, like ``PORT``), each ignored when unset or empty:
+
+    - ``STACKTAGGER_ENABLE_TFIDF``: ``1`` serves ``tfidf_linear``, ``0`` does not;
+    - ``STACKTAGGER_MAX_BATCH_TITLES``: overrides ``max_batch_titles``.
+    """
     raw = yaml.safe_load(cfg.paths.serving.read_text(encoding="utf-8"))
+    enabled = os.environ.get(ENABLE_TFIDF_ENV)
+    if enabled:
+        raw["models"] = _toggle_tfidf(raw["models"], enabled)
+    limit = os.environ.get(MAX_BATCH_TITLES_ENV)
+    if limit:
+        if not (limit.isascii() and limit.isdigit() and int(limit) >= 1):
+            raise ValueError(f"{MAX_BATCH_TITLES_ENV} must be an integer >= 1, got {limit!r}")
+        raw["max_batch_titles"] = int(limit)
     return ServingConfig(**raw)
+
+
+def _toggle_tfidf(models: list[str], enabled: str) -> list[str]:
+    """``models`` with or without ``tfidf_linear``; added before ``naive``, the last fallback."""
+    if enabled not in ("0", "1"):
+        raise ValueError(f"{ENABLE_TFIDF_ENV} must be 1 or 0, got {enabled!r}")
+    if enabled == "0":
+        return [name for name in models if name != OPTIONAL_MODEL]
+    if OPTIONAL_MODEL in models:
+        return models
+    position = models.index("naive") if "naive" in models else len(models)
+    return [*models[:position], OPTIONAL_MODEL, *models[position:]]
 
 
 class ModelNotLoadedError(RuntimeError):
@@ -173,6 +205,7 @@ class TaggingService:
         similarity_enabled: bool = True,
         similarity_reason: str = SIMILARITY_INDEX_FAILED,
         checkpoints_dir: Path | None = None,
+        batch_chunk_size: int | None = None,
     ) -> None:
         self.models = dict(models)
         self.unavailable = dict(unavailable)
@@ -183,6 +216,7 @@ class TaggingService:
         self.metrics_dir = metrics_dir
         self.default_k = default_k
         self.limits = limits
+        self.batch_chunk_size = batch_chunk_size  # None: a batch is a single model call
         self.similarity_enabled = similarity_enabled
         self.similarity_reason = similarity_reason
         self.checkpoints_dir = checkpoints_dir  # training checkpoints: not part of a model's size
@@ -222,6 +256,7 @@ class TaggingService:
             metrics_dir=cfg.paths.metrics_dir,
             default_k=cfg.search.k,
             limits=serving.upload_limits,
+            batch_chunk_size=serving.batch_chunk_size,
             similarity_enabled=serving.similarity,
             similarity_reason=reason,
             checkpoints_dir=cfg.paths.distilbert_checkpoints,
@@ -378,10 +413,11 @@ class TaggingService:
     def suggest_batch(
         self, titles: list[str], model: str | None, top_k: int, *, source: Literal["json", "file"]
     ) -> BatchPredictResponse:
-        """Suggestion of ``model`` for each title of a Lot de titres, with one model call.
+        """Suggestion of ``model`` for each title of a Lot de titres.
 
-        Each title gets exactly the Suggestion ``suggest`` would give it alone. The event logged
-        carries the counts only: never a title, a tag or a file name.
+        The model receives ``batch_chunk_size`` titles at a time, which bounds the memory of the
+        features and embeddings. Each title gets exactly the Suggestion ``suggest`` would give it
+        alone. The event logged carries the counts only: never a title, a tag or a file name.
 
         Raises:
             PayloadTooLargeError: more than ``limits.max_titles`` titles (413).
@@ -390,7 +426,16 @@ class TaggingService:
         name = self._resolve(model)
         tag_model = self.models[name]
         start = time.perf_counter()
-        rankings = _rank(tag_model, np.asarray(tag_model.predict_proba(titles)), top_k)
+        step = self.batch_chunk_size or len(titles)
+        rankings = [
+            ranking
+            for first in range(0, len(titles), step)
+            for ranking in _rank(
+                tag_model,
+                np.asarray(tag_model.predict_proba(titles[first : first + step])),
+                top_k,
+            )
+        ]
         latency_ms = _elapsed_ms(start)
         logger.info(
             "batch_prediction",

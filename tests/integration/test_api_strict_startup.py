@@ -76,6 +76,7 @@ def test_strict_startup_refuses_a_revision_without_the_onnx_encoder(tmp_project,
         log_level="INFO",
         max_upload_bytes=1000,
         max_batch_titles=10,
+        batch_chunk_size=64,
     )
     app = create_app(TaggingService.from_config(cfg, serving), require_healthy=True)
 

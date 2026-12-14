@@ -1,13 +1,16 @@
 # Modèles servis par l'API sur Render (T26). Identique à configs/serving.yaml sauf : pas de
-# DistilBERT (torch absent de l'image), port 10000 (remplacé par $PORT quand Render le fournit)
-# et aucun CORS (la démo appelle l'API côté serveur). Un modèle absent du dépôt de modèles fait
-# échouer le démarrage strict (STACKTAGGER_REQUIRE_HEALTHY=1).
-models: [minilm_linear, tfidf_linear, naive]
+# DistilBERT (torch absent de l'image), pas de tfidf_linear par défaut (mémoire du plan Free,
+# STACKTAGGER_ENABLE_TFIDF=1 le réactive, ADR 0006), 300 titres par lot au lieu de 1000 (0,1 CPU,
+# STACKTAGGER_MAX_BATCH_TITLES le remplace), port 10000 (remplacé par $PORT quand Render le
+# fournit) et aucun CORS (la démo appelle l'API côté serveur). Un modèle absent du dépôt de
+# modèles fait échouer le démarrage strict (STACKTAGGER_REQUIRE_HEALTHY=1).
+models: [minilm_linear, naive]
 default_model: minilm_linear
 similarity: true
 host: 0.0.0.0
 port: 10000
 log_level: INFO
 max_upload_bytes: 2000000
-max_batch_titles: 1000
+max_batch_titles: 300
+batch_chunk_size: 64              # titres par appel au modèle dans un lot (mémoire bornée, T26)
 cors_origins: []

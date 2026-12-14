@@ -22,6 +22,9 @@ services:
     envVars:
       - key: STACKTAGGER_MODELS_REPO
         value: EnzoAUGIE/stacktagger-models
+      # tfidf_linear n'est pas servi (mémoire du plan Free, ADR 0006). "1" le réactive.
+      - key: STACKTAGGER_ENABLE_TFIDF
+        value: "0"
       # Révision épinglée des modèles (dite HF_REVISION). À REMPLACER par le SHA affiché par
       # « publish_models_hf.py --onnx --push » : celle-ci n'a pas l'encodeur ONNX, le
       # déploiement échouera (démarrage refusé).

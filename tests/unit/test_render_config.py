@@ -70,9 +70,21 @@ def test_serving_yaml_only_differs_from_the_repository_one_by_the_documented_key
     repo, render = _yaml(ROOT / "configs" / "serving.yaml"), _yaml(SERVING)
     differing = {k for k in repo.keys() | render.keys() if repo.get(k) != render.get(k)}
     # cors_origins is empty on both sides today: the demo calls the API from its server side.
-    assert differing == {"models", "port"}
+    assert differing == {"models", "port", "max_batch_titles"}
     assert render["port"] == 10000
     assert render["cors_origins"] == []
+
+
+def test_render_serves_minilm_and_naive_with_at_most_300_titles_per_batch():
+    render = _yaml(SERVING)
+    assert render["models"] == ["minilm_linear", "naive"]
+    assert render["max_batch_titles"] == 300
+    assert render["batch_chunk_size"] == 64
+    assert _yaml(ROOT / "configs" / "serving.yaml")["max_batch_titles"] == 1000
+
+
+def test_blueprint_disables_tfidf_linear_explicitly():
+    assert _env_vars("stacktagger-api")["STACKTAGGER_ENABLE_TFIDF"]["value"] == "0"
 
 
 def test_render_serves_only_published_models():
@@ -129,6 +141,11 @@ def test_api_image_runs_as_non_root_and_downloads_the_models_at_startup():
     assert "HF_HUB_OFFLINE" not in env
     for name in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
         assert env[name] == "1"
+    # tokenizers (Rust, rayon) in one thread, and at most two glibc malloc arenas.
+    assert env["TOKENIZERS_PARALLELISM"] == "false"
+    assert env["RAYON_NUM_THREADS"] == "1"
+    assert env["MALLOC_ARENA_MAX"] == "2"
+    assert _yaml(ROOT / "configs" / "config.yaml")["encoder"]["onnx"]["intra_op_threads"] == 1
 
 
 def test_api_image_healthcheck_reads_the_port():

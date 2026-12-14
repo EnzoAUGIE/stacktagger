@@ -8,4 +8,5 @@ port: 8000
 log_level: INFO
 max_upload_bytes: 2000000         # 2 Mo : taille maximale d'un fichier de /predict/file (T22)
 max_batch_titles: 1000            # Titres maximum par lot (/predict/batch et /predict/file) (T22)
+batch_chunk_size: 64              # titres par appel au modèle dans un lot (mémoire bornée, T26)
 cors_origins: []                 # origines navigateur autorisées (CORS) ; vide = aucun en-tête CORS (T24)
