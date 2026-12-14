@@ -348,3 +348,19 @@ def test_example_csv_is_accepted_back_by_the_api_parser():
         "e.csv", "text/csv", example_csv(titles).encode(), UploadLimits(1000, 10)
     )
     assert parsed == titles
+
+
+def test_a_file_that_takes_too_long_asks_for_fewer_lines_not_for_a_wake_up():
+    client = _client(FakeSession.failing(requests.ReadTimeout("too slow")))
+    with pytest.raises(app_client.ApiFileTimeoutError) as info:
+        client.predict_file("titles.txt", b"title", model=None, top_k=3)
+    assert str(info.value) == app_client.FILE_TIMEOUT_MESSAGE
+    assert "Réduisez le nombre de lignes" in str(info.value)
+    assert "réveille" not in str(info.value)
+    assert issubclass(app_client.ApiFileTimeoutError, ApiUnavailableError)
+
+
+def test_a_connect_timeout_of_a_file_still_means_the_api_is_waking_up():
+    client = _client(FakeSession.failing(requests.ConnectTimeout("no route")))
+    with pytest.raises(ApiWakingError):
+        client.predict_file("titles.txt", b"title", model=None, top_k=3)

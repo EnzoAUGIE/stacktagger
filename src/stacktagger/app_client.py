@@ -2,7 +2,8 @@
 
 Hides HTTP, timeouts, error mapping and JSON parsing behind ``ApiClient``. Only two
 families of exceptions ever leave it: ``ApiUnavailableError`` (connection refused, invalid
-``API_URL``, or its subclass ``ApiWakingError`` on timeout) and ``ApiError`` (non-2xx status or
+``API_URL``, or its subclasses ``ApiWakingError`` on timeout and ``ApiFileTimeoutError`` when a
+file takes too long) and ``ApiError`` (non-2xx status or
 unexpected payload). On a free hosting plan (T26) the API sleeps when idle and its proxy holds
 the request while it wakes up, hence the long read timeout.
 
@@ -30,6 +31,10 @@ FILE_TIMEOUT_S = 180.0  # above the largest file measured on Render (reports/ren
 TIMEOUT = (CONNECT_TIMEOUT_S, WAKE_TIMEOUT_S)
 FILE_TIMEOUT = (CONNECT_TIMEOUT_S, FILE_TIMEOUT_S)
 API_WAKING_MESSAGE = "L'API se réveille, environ 1 min. Réessayez dans un instant."
+FILE_TIMEOUT_MESSAGE = (
+    "Le traitement de ce fichier dépasse le délai d'attente. Réduisez le nombre de lignes, puis "
+    "réessayez dans un instant : le calcul précédent peut encore être en cours."
+)
 UPLOAD_CONTENT_TYPES = {".csv": "text/csv", ".txt": "text/plain"}  # else octet-stream
 DEFAULT_UPLOAD_CONTENT_TYPE = "application/octet-stream"
 RESULTS_CSV_COLUMNS = ("index", "title", "predicted_tags", "suggestion")
@@ -131,6 +136,10 @@ class ApiWakingError(ApiUnavailableError):
     """The API did not answer in time: it is most likely waking up."""
 
 
+class ApiFileTimeoutError(ApiUnavailableError):
+    """The API accepted a file but did not answer in time: the file is too long to process."""
+
+
 class ApiError(Exception):
     """The API answered with a non-2xx status or an unexpected payload."""
 
@@ -230,6 +239,7 @@ class ApiClient:
         """Upload a ``.csv`` / ``.txt`` file of titles to ``/predict/file``.
 
         Raises:
+            ApiFileTimeoutError: no answer within ``FILE_TIMEOUT_S``.
             ApiUnavailableError: the API cannot be reached.
             ApiError: 413, 415, 422... with the readable ``detail`` written by the API (limits
                 included: none is hard-coded in the demo).
@@ -239,15 +249,20 @@ class ApiClient:
         form = {"top_k": str(top_k)}
         if model is not None:
             form["model"] = model
-        return self._call(
-            "POST",
-            "/predict/file",
-            None,
-            FILE_TIMEOUT,
-            _parse_batch,
-            data=form,
-            files={"file": (filename, content, content_type)},
-        )
+        try:
+            return self._call(
+                "POST",
+                "/predict/file",
+                None,
+                FILE_TIMEOUT,
+                _parse_batch,
+                data=form,
+                files={"file": (filename, content, content_type)},
+            )
+        except ApiWakingError as exc:
+            if not isinstance(exc.__cause__, requests.ReadTimeout):
+                raise
+            raise ApiFileTimeoutError(FILE_TIMEOUT_MESSAGE) from exc
 
     def similar(self, title: str, k: int) -> list[SimilarQuestion]:
         body = {"title": title, "k": k}

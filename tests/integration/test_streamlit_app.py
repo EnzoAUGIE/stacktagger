@@ -409,3 +409,15 @@ def test_an_api_serving_two_models_renders_both_columns_and_choices(monkeypatch,
     headers = [m.value for m in at.markdown if m.value.startswith("#### ")]
     assert [h.split()[1] for h in headers] == served
     assert list(at.selectbox(key="file_model").options) == served
+
+
+def test_a_file_timeout_shows_its_own_message(monkeypatch, reports):
+    session = FakeSession.healthy()
+    session.routes[("POST", "/predict/file")] = requests.ReadTimeout("slow")
+    _with_upload(monkeypatch, FakeUpload("titles.txt", b"one title"))
+
+    at = _predict_file(_app(monkeypatch, session, reports))
+
+    assert not at.exception
+    assert "Réduisez le nombre de lignes" in _texts(at.main.error)
+    assert "réveille" not in _texts(at.main.error)
