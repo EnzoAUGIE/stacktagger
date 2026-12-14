@@ -38,6 +38,13 @@
 
 Moyenne ± écart-type (d'échantillon) : 0.641 ± 0.003. **Le modèle servi est la meilleure seed (seed 43, 0.644 sur Val).** <!-- source: reports/comparison.md#9 -->
 
+### Reprise et checkpoints (T21)
+
+- À la fin de chaque epoch, l'entraînement écrit dans `models/distilbert/checkpoints/seed-<n>/` un checkpoint `last` (poids, optimiseur, scheduler, états RNG) et un checkpoint `best` (meilleurs poids sur Val). Une seed terminée ne garde que `best`. Ce dossier est gitignoré, **exclu** de la taille du modèle et **non publié** sur le Hub.
+- Reprise : `make train-bert-resume` (= `python -m stacktagger.train --model distilbert --resume`). Les seeds déjà terminées ne sont pas réentraînées. Sans `--resume`, les checkpoints existants sont supprimés (avertissement).
+- Chaque checkpoint porte une empreinte (seed, labels, hyperparamètres, hash des données Train/Val) : si elle diffère, la reprise est refusée avec la liste des clés modifiées et rien n'est supprimé.
+- Les métriques de ce document viennent de l'entraînement du livrable et restent inchangées : cette fonctionnalité n'a déclenché aucun réentraînement. Détails : `docs/architecture.md` (§ « Checkpoints et reprise »).
+
 Configurations essayées (issue #8, micro-F1 Val sur 3 seeds), avec un critère fixé à l'avance : la moyenne des seeds, pas la meilleure seed. <!-- source: reports/distilbert_experiments.json#configs -->
 
 | Configuration | Moyenne ± std | Meilleure seed | Durée (s) |
