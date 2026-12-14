@@ -6,3 +6,5 @@ similarity: true                  # /similar : index de models/similarity_index 
 host: 0.0.0.0
 port: 8000
 log_level: INFO
+max_upload_bytes: 2000000         # 2 Mo : taille maximale d'un fichier de /predict/file (T22)
+max_batch_titles: 1000            # Titres maximum par lot (/predict/batch et /predict/file) (T22)

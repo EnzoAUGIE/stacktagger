@@ -33,6 +33,14 @@ class PredictRequest(BaseModel):
     top_k: TopK = DEFAULT_TOP_K
 
 
+class BatchPredictRequest(BaseModel):
+    titles: list[Title] = Field(min_length=1)
+    model: str | None = Field(
+        default=None, description="Registry name; the service default model when omitted."
+    )
+    top_k: TopK = DEFAULT_TOP_K
+
+
 class CompareRequest(BaseModel):
     title: Title
     top_k: TopK = DEFAULT_TOP_K
@@ -90,3 +98,16 @@ class ModelInfo(BaseModel):
     version: str | None = Field(description="trained_at of train_meta.json.")
     size_mb: float | None
     test_metrics: dict[str, float | None] | None
+
+
+class TitlePrediction(BaseModel):
+    index: int = Field(description="0-based position among the submitted titles.")
+    title: str = Field(description="Stripped title, echoed back (never logged).")
+    tags: list[TagScore] = Field(description="The Suggestion, ranked like /predict.")
+
+
+class BatchPredictResponse(BaseModel):
+    model: str
+    n_titles: int
+    predictions: list[TitlePrediction]
+    latency_ms: float = Field(description="Whole batch.")

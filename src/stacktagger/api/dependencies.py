@@ -16,13 +16,14 @@ import logging
 import time
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 import yaml
 from pydantic import BaseModel, ConfigDict, model_validator
 
 from stacktagger.api.schemas import (
+    BatchPredictResponse,
     CompareResponse,
     HealthResponse,
     ModelInfo,
@@ -30,7 +31,9 @@ from stacktagger.api.schemas import (
     SimilarQuestionOut,
     SimilarResponse,
     TagScore,
+    TitlePrediction,
 )
+from stacktagger.api.uploads import UploadLimits, check_batch_size
 from stacktagger.config import Config
 from stacktagger.metrics import apply_thresholds
 from stacktagger.models.base import TagModel
@@ -68,6 +71,8 @@ class ServingConfig(BaseModel):
     host: str
     port: int
     log_level: str
+    max_upload_bytes: int
+    max_batch_titles: int
 
     @model_validator(mode="after")
     def _check_default_model(self) -> ServingConfig:
@@ -76,6 +81,17 @@ class ServingConfig(BaseModel):
                 f"default_model {self.default_model!r} must be one of models {self.models}"
             )
         return self
+
+    @model_validator(mode="after")
+    def _check_limits(self) -> ServingConfig:
+        for name in ("max_upload_bytes", "max_batch_titles"):
+            if getattr(self, name) < 1:
+                raise ValueError(f"{name} must be >= 1")
+        return self
+
+    @property
+    def upload_limits(self) -> UploadLimits:
+        return UploadLimits(max_bytes=self.max_upload_bytes, max_titles=self.max_batch_titles)
 
 
 def load_serving_config(cfg: Config) -> ServingConfig:
@@ -121,6 +137,23 @@ def _key_test_metrics(metrics: dict[str, Any]) -> dict[str, float | None]:
     }
 
 
+def _rank(tag_model: TagModel, scores: np.ndarray, top_k: int) -> list[list[TagScore]]:
+    """The ``top_k`` best-scored labels of each row of ``scores`` (stable order on ties)."""
+    above = apply_thresholds(scores, tag_model.thresholds)
+    order = np.argsort(-scores, axis=1, kind="stable")[:, :top_k]
+    return [
+        [
+            TagScore(
+                tag=tag_model.labels[j],
+                score=float(scores[i, j]),
+                above_threshold=bool(above[i, j]),
+            )
+            for j in row
+        ]
+        for i, row in enumerate(order)
+    ]
+
+
 class TaggingService:
     """Suggestions, comparisons and similar questions from already loaded dependencies."""
 
@@ -135,6 +168,7 @@ class TaggingService:
         models_dir: Path,
         metrics_dir: Path,
         default_k: int,
+        limits: UploadLimits,
         similarity_enabled: bool = True,
         similarity_reason: str = SIMILARITY_INDEX_FAILED,
         checkpoints_dir: Path | None = None,
@@ -147,6 +181,7 @@ class TaggingService:
         self.models_dir = models_dir
         self.metrics_dir = metrics_dir
         self.default_k = default_k
+        self.limits = limits
         self.similarity_enabled = similarity_enabled
         self.similarity_reason = similarity_reason
         self.checkpoints_dir = checkpoints_dir  # training checkpoints: not part of a model's size
@@ -185,6 +220,7 @@ class TaggingService:
             models_dir=cfg.paths.models_dir,
             metrics_dir=cfg.paths.metrics_dir,
             default_k=cfg.search.k,
+            limits=serving.upload_limits,
             similarity_enabled=serving.similarity,
             similarity_reason=reason,
             checkpoints_dir=cfg.paths.distilbert_checkpoints,
@@ -324,15 +360,8 @@ class TaggingService:
         tag_model = self.models[name]
         start = time.perf_counter()
         scores = np.asarray(tag_model.predict_proba([title]))
-        above = apply_thresholds(scores, tag_model.thresholds)[0]
-        order = np.argsort(-scores[0], kind="stable")[:top_k]
+        tags = _rank(tag_model, scores, top_k)[0]
         latency_ms = _elapsed_ms(start)
-        tags = [
-            TagScore(
-                tag=tag_model.labels[j], score=float(scores[0, j]), above_threshold=bool(above[j])
-            )
-            for j in order
-        ]
         logger.info(
             "prediction",
             extra={
@@ -344,6 +373,43 @@ class TaggingService:
             },
         )
         return PredictResponse(model=name, tags=tags, latency_ms=latency_ms)
+
+    def suggest_batch(
+        self, titles: list[str], model: str | None, top_k: int, *, source: Literal["json", "file"]
+    ) -> BatchPredictResponse:
+        """Suggestion of ``model`` for each title of a Lot de titres, with one model call.
+
+        Each title gets exactly the Suggestion ``suggest`` would give it alone. The event logged
+        carries the counts only: never a title, a tag or a file name.
+
+        Raises:
+            PayloadTooLargeError: more than ``limits.max_titles`` titles (413).
+        """
+        check_batch_size(len(titles), self.limits)
+        name = self._resolve(model)
+        tag_model = self.models[name]
+        start = time.perf_counter()
+        rankings = _rank(tag_model, np.asarray(tag_model.predict_proba(titles)), top_k)
+        latency_ms = _elapsed_ms(start)
+        logger.info(
+            "batch_prediction",
+            extra={
+                "event": "batch_prediction",
+                "model": name,
+                "n_titles": len(titles),
+                "latency_ms": latency_ms,
+                "source": source,
+            },
+        )
+        return BatchPredictResponse(
+            model=name,
+            n_titles=len(titles),
+            predictions=[
+                TitlePrediction(index=i, title=title, tags=tags)
+                for i, (title, tags) in enumerate(zip(titles, rankings, strict=True))
+            ],
+            latency_ms=latency_ms,
+        )
 
     def compare(self, title: str, top_k: int) -> CompareResponse:
         """Suggestions of every loaded model, in ``serving.yaml`` order."""

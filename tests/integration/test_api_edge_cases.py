@@ -163,6 +163,8 @@ def _degraded_client(tmp_project, error: Exception) -> TestClient:
         host="127.0.0.1",
         port=8000,
         log_level="INFO",
+        max_upload_bytes=2_000_000,
+        max_batch_titles=1000,
     )
     return TestClient(create_app(TaggingService.from_config(tmp_project, serving, loader=loader)))
 
