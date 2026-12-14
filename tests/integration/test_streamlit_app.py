@@ -15,7 +15,13 @@ from streamlit.testing.v1 import AppTest
 from stacktagger import app_client
 from stacktagger.app_client import ApiClient
 from stacktagger.app_reports import VAL_METRICS_FILE
-from tests.fixtures.fake_api import HEALTH_DEGRADED, FakeResponse, FakeSession
+from tests.fixtures.fake_api import (
+    COMPARE,
+    HEALTH_DEGRADED,
+    HEALTH_OK,
+    FakeResponse,
+    FakeSession,
+)
 from tests.unit.test_app_reports import _metrics, _val, _write
 
 APP = Path(__file__).resolve().parents[2] / "app" / "streamlit_app.py"
@@ -281,6 +287,7 @@ def test_file_tab_without_a_file_asks_for_one(monkeypatch, reports):
     ("status", "detail"),
     [
         (413, "Fichier trop volumineux : 2000000 octets au maximum."),
+        (413, "Trop de titres : 300 au maximum par lot."),
         (415, "Format de fichier non pris en charge : extensions acceptées .csv et .txt."),
         (422, "Titres invalides (entre 3 et 300 caractères) aux lignes : 2."),
     ],
@@ -385,3 +392,20 @@ def test_unexpected_error_never_shows_a_traceback(monkeypatch, reports, route):
     assert "erreur inattendue" in shown
     assert "RuntimeError" not in shown and "secret" not in shown
     assert at.button(key="retry-error")
+
+
+def test_an_api_serving_two_models_renders_both_columns_and_choices(monkeypatch, reports):
+    """Render serves minilm_linear and naive only (T26)."""
+    served = ["minilm_linear", "naive"]
+    health = {**HEALTH_OK, "models_loaded": served}
+    session = FakeSession.healthy(health)
+    predictions = [p for p in COMPARE["predictions"] if p["model"] in served]
+    session.routes[("POST", "/predict/compare")] = FakeResponse(200, {"predictions": predictions})
+    _with_upload(monkeypatch, None)
+
+    at = _suggest(_app(monkeypatch, session, reports))
+
+    assert not at.exception and not at.error
+    headers = [m.value for m in at.markdown if m.value.startswith("#### ")]
+    assert [h.split()[1] for h in headers] == served
+    assert list(at.selectbox(key="file_model").options) == served
