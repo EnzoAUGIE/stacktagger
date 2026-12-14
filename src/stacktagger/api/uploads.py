@@ -14,7 +14,6 @@ import os
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 
-from starlette.exceptions import HTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from stacktagger.api.schemas import TITLE_MAX_LENGTH, TITLE_MIN_LENGTH
@@ -181,23 +180,14 @@ def parse_titles_file(
     return titles
 
 
-class _BodyTooLarge(HTTPException):
-    """Raised from ``receive`` once the body exceeds the limit.
-
-    An ``HTTPException`` on purpose: FastAPI turns any other exception raised while it reads a
-    body into a 400, but lets an ``HTTPException`` through to render its own status.
-    """
-
-    def __init__(self) -> None:
-        super().__init__(status_code=413, detail="Corps de requête trop volumineux.")
-
-
 class BodySizeLimitMiddleware:
     """Pure ASGI middleware: 413 before the body of a limited ``POST`` is read in full.
 
     ``Content-Length`` is checked first (nothing is read when it is over the limit); then the
     bytes actually received are counted, so a lying header or a chunked body is also cut at the
-    limit.
+    limit. The 413 is written by this middleware itself and the app sees a disconnection: an
+    exception raised from ``receive`` would not survive the ``BaseHTTPMiddleware`` layers or
+    FastAPI's body parsing, which turn it into a 400.
     """
 
     def __init__(
@@ -219,29 +209,36 @@ class BodySizeLimitMiddleware:
             return
 
         received = 0
-        started = False
+        started = False  # the app began its own response
+        rejected = False  # we answered 413
 
         async def counting_receive() -> Message:
-            nonlocal received
+            nonlocal received, rejected
+            if rejected:
+                return {"type": "http.disconnect"}
             message = await receive()
             if message["type"] == "http.request":
                 received += len(message.get("body", b""))
                 if received > limit:
-                    raise _BodyTooLarge
+                    if not started:
+                        rejected = True
+                        await self._reject(send)
+                    return {"type": "http.disconnect"}
             return message
 
         async def tracking_send(message: Message) -> None:
             nonlocal started
+            if rejected:
+                return  # whatever the app emits after the 413 is dropped
             if message["type"] == "http.response.start":
                 started = True
             await send(message)
 
         try:
             await self.app(scope, counting_receive, tracking_send)
-        except _BodyTooLarge:
-            if started:
-                raise
-            await self._reject(send)
+        except Exception:
+            if not rejected:
+                raise  # the app failed for another reason; only our own 413 is swallowed
 
     @staticmethod
     async def _reject(send: Send) -> None:

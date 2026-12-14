@@ -42,6 +42,23 @@ docker compose up --build
 
 L'API (:8000) et la démo (:8501) tournent dans deux conteneurs ; `models/` et `reports/` sont montés en lecture seule. Sans modèles entraînés, l'API démarre quand même, en Mode dégradé. Détails, profil MLflow et dépannage : [`docs/deployment.md`](docs/deployment.md).
 
+## Prédiction par lot et par fichier (API)
+
+L'API suggère les tags d'un **Lot de titres** (1 à 1000 titres) en un seul appel au modèle, par JSON ou par fichier. Les limites (fichier de 2 Mo au plus, 1000 titres au plus) viennent de `configs/serving.yaml` (`max_upload_bytes`, `max_batch_titles`).
+
+```bash
+# JSON : {titles, model?, top_k}
+curl -X POST http://localhost:8000/predict/batch \
+  -H 'Content-Type: application/json' \
+  -d '{"titles": ["How to merge two dictionaries in Python?", "Why does my C# async method never return?"], "top_k": 3}'
+
+# Fichier : .csv (colonne `title`) ou .txt (un titre par ligne), UTF-8
+curl -X POST http://localhost:8000/predict/file \
+  -F 'file=@data/examples/titles_example.csv;type=text/csv' -F 'top_k=3' -F 'model=tfidf_linear'
+```
+
+La réponse (`model`, `n_titles`, `predictions: [{index, title, tags}]`, `latency_ms`) donne à chaque titre la même Suggestion qu'avec `/predict`. Erreurs : 413 (fichier, corps ou lot trop gros), 415 (extension ou type de contenu non pris en charge), 422 (fichier vide, encodage, titre hors de 3 à 300 caractères...), 404 et 503 comme `/predict`. Les logs n'écrivent jamais de titre ni de nom de fichier. Détails : [`docs/architecture.md`](docs/architecture.md) §12.
+
 ## Architecture
 
 ```mermaid

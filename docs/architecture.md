@@ -420,6 +420,8 @@ similarity: true
 host: 0.0.0.0
 port: 8000
 log_level: INFO
+max_upload_bytes: 2000000                                   # 2 Mo (octets décimaux), /predict/file
+max_batch_titles: 1000                                      # Titres par lot, /predict/batch et /predict/file
 ```
 
 `make serve` (`python -m stacktagger.api.main`) lance uvicorn sur `host:port`. Au démarrage, `TaggingService.from_config` charge chaque modèle de `serving.yaml` par `registry.load_model`. Un modèle qui ne se charge pas (non entraîné, extra `dl` absent, artefact corrompu) passe en **Mode dégradé** : le service démarre avec les autres et la raison apparaît dans `/health`. Côté client (`/health`, `detail` des 404/503), cette raison est courte et stable (`artefact introuvable`, `dépendance manquante (extra dl)`, `échec du chargement` ; pour `/similar` : `minilm_linear non chargé`, `index de similarité introuvable`, `index de similarité indisponible`, `index construit avec un autre encodeur`) : jamais de message d'exception ni de chemin. L'erreur complète (type, message, chemins) part dans les logs (WARNING). L'index de similarité est chargé avec l'encodeur du `minilm_linear` chargé. Toujours au démarrage (lifespan, `TaggingService.warm_up`), cet encodeur MiniLM est chargé par un premier encodage, pour que la première requête `minilm_linear` ou `/similar` ne paie pas son chargement ; s'il échoue, `minilm_linear` passe en Mode dégradé (`échec du chargement de l'encodeur`) et `/similar` devient indisponible, sans arrêter l'API.
@@ -429,6 +431,8 @@ log_level: INFO
 | `GET /health` | `{status: "ok" \| "degraded", default_model, models_loaded, models_unavailable: {nom: raison}, similarity_available}` |
 | `GET /models` | `[{name, loaded, version (trained_at), size_mb (dossier servi, mesuré à la volée), test_metrics}]`, `test_metrics` (`micro_f1`, `macro_f1`, `precision_at_1`, `recall_at_3`, `latency_p50_ms`) lu dans `reports/metrics/<name>.json`, `null` s'il est absent |
 | `POST /predict` | body `{title, model?, top_k = 5}` → `{model, tags: [{tag, score, above_threshold}], latency_ms}` |
+| `POST /predict/batch` | body `{titles (1 à max_batch_titles), model?, top_k = 5}` → `{model, n_titles, predictions: [{index, title, tags}], latency_ms}` |
+| `POST /predict/file` | multipart `file` (`.csv` à colonne `title`, ou `.txt` un titre par ligne, UTF-8), `model?` (`""` = absent), `top_k` (1 à 50, défaut 5) → même réponse que `/predict/batch` |
 | `POST /predict/compare` | body `{title, top_k = 5}` → `{predictions: [...]}`, une entrée par modèle chargé |
 | `POST /similar` | body `{title, k = search.k}` → `{results: [{post_id, title, tags, score}], latency_ms}` |
 
@@ -440,7 +444,12 @@ Codes HTTP :
 | 404 | `model` absent du registre (`UnknownModelError`), message listant les noms valides |
 | 404 | `model` du registre mais non activé dans `serving.yaml` : aucun réessai ne peut réussir sans changer la configuration ; message listant les modèles activés |
 | 422 | titre de moins de 3 ou de plus de 300 caractères après `strip`, `top_k` ou `k` < 1 ou > 50 (constante de contrat `api.schemas.MAX_RESULTS`) |
+| 413 | corps de requête > `max_upload_bytes` + 65 536 octets (en-tête `Content-Length` ou octets comptés au fil de l'eau, **avant tout parsing** ; le middleware répond lui-même et la lecture s'arrête), fichier > `max_upload_bytes`, ou plus de `max_batch_titles` titres (JSON ou fichier) |
+| 415 | extension autre que `.csv` ou `.txt` (insensible à la casse), nom de fichier absent, ou `Content-Type` présent mais hors de `text/csv`, `text/plain`, `application/csv`, `application/vnd.ms-excel`, `application/octet-stream` |
+| 422 | (batch et fichier) fichier vide, encodage autre que UTF-8, octet NUL, CSV mal formé, colonne `title` absente, aucun titre, titre hors de 3 à 300 caractères (le détail donne 10 numéros de ligne au plus, **jamais le contenu**), `top_k` invalide, `file` manquant |
 | 503 | modèle activé dans `serving.yaml` mais non chargeable (artefact manquant, erreur de chargement : Mode dégradé), aucun modèle chargé, ou `/similar` sans index (pas de `minilm_linear`, index absent ou construit avec un autre encodeur) |
+
+**Lot de titres.** `TaggingService.suggest_batch` vérifie la taille du lot, résout le modèle, puis fait **un seul** `predict_proba` sur tous les titres ; le classement (`_rank`) est partagé avec `suggest`, donc un titre reçoit la même Suggestion seul ou dans un lot. Le module `stacktagger.api.uploads` (sans serveur) porte `parse_titles_file`, les erreurs `UploadError` (413, 415, 422, messages en français sans contenu utilisateur) et `BodySizeLimitMiddleware` (ASGI pur, actif sur `POST /predict/batch` et `/predict/file`). `/predict/file` lit le fichier de façon bornée (`max_upload_bytes + 1` octets) puis exécute la prédiction dans un thread. Journalisation : un événement `batch_prediction` (`model`, `n_titles`, `latency_ms`, `source` = `json` ou `file`), **sans titre, tag ni nom de fichier** ; l'événement `prediction` de `/predict`, qui contient `title`, reste tel quel (hors périmètre du lot).
 
 Repli du modèle par défaut : sans `model`, `/predict` utilise `default_model` ; s'il n'est pas chargé, le premier modèle chargé dans l'ordre de `serving.yaml` (en pratique `tfidf_linear`). Le champ `model` de la réponse indique toujours le modèle réellement utilisé. `above_threshold` applique `metrics.apply_thresholds` (`score >= seuil`) ; la Suggestion n'est jamais vide, même quand aucun tag n'atteint son seuil.
 

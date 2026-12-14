@@ -306,14 +306,28 @@ def test_the_limit_is_read_at_each_request():
     assert _drive(middleware, chunks=[b"x" * 50])[0] == 200
 
 
-def test_the_413_is_not_sent_twice_when_the_response_already_started():
+def test_a_413_is_never_sent_once_the_app_has_started_its_response():
     async def app(scope, receive, send):
         await send({"type": "http.response.start", "status": 200, "headers": []})
-        while True:
-            await receive()
+        while (await receive())["type"] != "http.disconnect":
+            pass
+        await send({"type": "http.response.body", "body": b"partial"})
 
     middleware = BodySizeLimitMiddleware(
         app, paths=frozenset({"/predict/file"}), max_body_bytes=lambda: 10
     )
-    with pytest.raises(Exception, match="volumineux"):
-        _drive(middleware, chunks=[b"x" * 8, b"y" * 8])
+    status, body, _ = _drive(middleware, chunks=[b"x" * 8, b"y" * 8])
+    assert (status, body) == (200, b"partial")
+
+
+def test_an_app_error_after_our_413_is_swallowed_but_other_errors_propagate():
+    async def failing(scope, receive, send):
+        await receive()
+        raise RuntimeError("client went away")
+
+    middleware = BodySizeLimitMiddleware(
+        failing, paths=frozenset({"/predict/file"}), max_body_bytes=lambda: 10
+    )
+    assert _drive(middleware, chunks=[b"x" * 20])[0] == 413
+    with pytest.raises(RuntimeError, match="client went away"):
+        _drive(middleware, chunks=[b"x" * 5])
