@@ -331,7 +331,7 @@ def test_unreachable_api_offers_a_retry_that_calls_health_again(monkeypatch, rep
     session = FakeSession.failing(requests.ConnectionError("refused"))
     at = _app(monkeypatch, session, reports)
 
-    assert "en veille" in _texts(at.sidebar.info)
+    assert "L'API se réveille, environ 1 min" in _texts(at.sidebar.info)
     retry = at.sidebar.button(key="retry-api")
     calls_before = len(session.calls)
 
@@ -339,3 +339,49 @@ def test_unreachable_api_offers_a_retry_that_calls_health_again(monkeypatch, rep
 
     assert not at.exception
     assert len(session.calls) > calls_before  # /health was asked again
+
+
+# --- Cold start of the API (T26) --------------------------------------------------------------
+
+
+def test_sleeping_api_says_it_is_waking_up_and_retry_calls_health_again(monkeypatch, reports):
+    session = FakeSession.failing(requests.ReadTimeout("still asleep"))
+    at = _app(monkeypatch, session, reports)
+
+    assert not at.exception
+    assert "L'API se réveille, environ 1 min" in _texts(at.sidebar.info)
+    assert not at.sidebar.code  # no local start hint: the API exists, it is only asleep
+    assert "make serve" not in _texts(at.sidebar.error)
+
+    session.routes = FakeSession.healthy().routes  # awake now
+    at = at.sidebar.button(key="retry-api").click().run()
+
+    assert not at.exception
+    assert [c.url for c in session.calls if c.url.endswith("/health")][1:]
+    assert "ok" in _texts(at.sidebar.success)
+
+
+def test_timeout_of_a_request_shows_the_waking_message(monkeypatch, reports):
+    session = FakeSession.healthy()
+    session.routes[("POST", "/predict/compare")] = requests.ReadTimeout("slow")
+
+    at = _suggest(_app(monkeypatch, session, reports))
+
+    assert not at.exception
+    assert "L'API se réveille, environ 1 min" in _texts(at.main.error)
+
+
+@pytest.mark.parametrize("route", [("GET", "/health"), ("POST", "/predict/compare")])
+def test_unexpected_error_never_shows_a_traceback(monkeypatch, reports, route):
+    session = FakeSession.healthy()
+    session.routes[route] = RuntimeError("secret /internal/path")
+
+    at = _app(monkeypatch, session, reports)
+    if route[0] == "POST":
+        at = _suggest(at)
+
+    assert not at.exception
+    shown = _texts(at.error)
+    assert "erreur inattendue" in shown
+    assert "RuntimeError" not in shown and "secret" not in shown
+    assert at.button(key="retry-error")
