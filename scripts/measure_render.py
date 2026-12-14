@@ -7,11 +7,12 @@ container run with ``--memory=512m --memory-swap=512m --cpus=0.1 -e PORT=10000``
 ``models/`` mounted read only: nothing is downloaded from the Hub. Recorded per pass: time until
 ``/health`` is ``ok``, peak memory (``memory.peak`` of the cgroup, and ``docker stats``), anonymous
 memory, OOM kills, latency of ``/predict``, ``/predict/compare`` and ``/similar``, then the largest
-file of titles (with ``/health`` probed meanwhile) and one file over the limit. The first pass also
-runs a smoke test of the UI image against its API. The criterion and the figures of the two first
+file of long English titles (with ``/health`` probed meanwhile), one batch of dense punctuation
+titles (the most tokens a title can hold), two such files at the same time and one file over the
+limit. The first pass also runs a smoke test of the UI image against its API. The criterion and the figures of the two first
 runs (3 models, and without ``tfidf_linear``) are kept in the same report.
 
-Titles are the examples of the demo, never a Split. Only the containers and the network created
+Latencies use the examples of the demo and files use generated titles, never a Split. Only the containers and the network created
 here are stopped and removed.
 """
 
@@ -24,6 +25,7 @@ import logging
 import math
 import os
 import platform
+import random
 import re
 import subprocess
 import tempfile
@@ -31,6 +33,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -50,10 +53,18 @@ ANON_MAX_MIB = 400.0  # criterion: anonymous memory below, on every pass
 PEAK_MAX_MIB = 480.0  # criterion: memory.peak below, on PEAK_MIN_PASSES passes at least
 PEAK_MIN_PASSES = 2
 STARTUP_TIMEOUT_S = 900.0
-REQUEST_TIMEOUT_S = 600.0
+REQUEST_TIMEOUT_S = 1800.0
 HEALTH_PROBE_TIMEOUT_S = 5.0  # Render's health check timeout
 HEALTH_PROBE_INTERVAL_S = 5.0
 MIB = 1024 * 1024
+TITLE_CHARS = 299  # longest titles of the measured files (the API accepts 300)
+DENSE_TITLES = 64  # one full chunk of the service
+CONCURRENT_TITLES = 32  # dense titles of each of the two simultaneous files
+ENGLISH_WORDS = (
+    "how to parse the response of a request when value is missing from list and return it "
+    "in python without error"
+).split()
+DENSE_PATTERN = "!?#+.-;:"  # one token per character
 SERVING = ROOT / "deploy" / "render" / "serving.yaml"
 UNITS = {"B": 1, "KiB": 1024, "MiB": MIB, "GiB": 1024 * MIB}
 
@@ -252,6 +263,58 @@ def demo_examples() -> list[str]:
     raise RuntimeError("EXAMPLES not found in app/streamlit_app.py")
 
 
+def english_titles(n: int) -> list[str]:
+    """``n`` long titles of English words, the same at every call."""
+    titles = []
+    for i in range(n):
+        words, title = random.Random(i), "How"
+        while len(title) < TITLE_CHARS - 9:
+            title += " " + words.choice(ENGLISH_WORDS)
+        titles.append(title[:TITLE_CHARS].strip())
+    return titles
+
+
+def dense_titles(n: int) -> list[str]:
+    """``n`` long titles of punctuation: more tokens than the encoder keeps."""
+    text = DENSE_PATTERN * (TITLE_CHARS // len(DENSE_PATTERN) + 2)
+    return [text[i % len(DENSE_PATTERN) :][:TITLE_CHARS] for i in range(n)]
+
+
+def timed_file(base_url: str, titles: list[str]) -> dict[str, Any]:
+    """One file to ``/predict/file``: status (or error name), titles answered and duration."""
+    start = time.perf_counter()
+    try:
+        status, payload = post_titles_file(base_url, titles)
+    except (requests.RequestException, ValueError) as exc:
+        status, payload = type(exc).__name__, {}
+    return {
+        "route": "/predict/file",
+        "n_titles": len(titles),
+        "n_titles_answered": payload.get("n_titles"),
+        "title_chars": [min(map(len, titles)), max(map(len, titles))],
+        "status": status,
+        "seconds": round(time.perf_counter() - start, 1),
+    }
+
+
+def concurrent_files(base_url: str, titles: list[str]) -> dict[str, Any]:
+    """The same file sent twice at the same time."""
+    start = time.perf_counter()
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        files = list(pool.map(timed_file, [base_url] * 2, [titles] * 2))
+    return {
+        "n_files": len(files),
+        "n_titles_each": len(titles),
+        "statuses": [f["status"] for f in files],
+        "seconds": round(time.perf_counter() - start, 1),
+    }
+
+
+def record_memory(name: str, stage: str, memory: dict, peaks: dict) -> None:
+    memory[stage] = memory_stat_mib(name)
+    peaks[stage] = memory_peak_mib(name)
+
+
 def run_command(name: str, image: str, models_dir: str, port: int, extra: list[str]) -> list[str]:
     """``docker run`` arguments. No Docker HEALTHCHECK: Render probes over HTTP, from outside,
     while the image's check would start a Python process inside the measured cgroup.
@@ -331,6 +394,7 @@ def measure_api(cfg: Config, args: argparse.Namespace, *, with_ui: bool) -> dict
     )
     report: dict[str, Any] = {"command": "docker " + " ".join(command).replace(str(ROOT), "$PWD")}
     memory: dict[str, dict[str, float]] = {}
+    peaks: dict[str, float | None] = {}
     docker("network", "create", network)
     sampler = StatsSampler(name)
     try:
@@ -342,8 +406,7 @@ def measure_api(cfg: Config, args: argparse.Namespace, *, with_ui: bool) -> dict
         report["health_seconds"] = seconds
         report["health"] = health
         if health is not None and health["status"] == "ok":
-            report["memory_peak_mib_after_startup"] = memory_peak_mib(name)
-            memory["after_startup"] = memory_stat_mib(name)
+            record_memory(name, "after_startup", memory, peaks)
             one = [{"title": t} for t in titles]
             for key, route in (
                 ("predict", "/predict"),
@@ -352,29 +415,27 @@ def measure_api(cfg: Config, args: argparse.Namespace, *, with_ui: bool) -> dict
             ):
                 logger.info("latency of %s", route)
                 report[key] = measure_route(base_url + route, one, latency.n_warmup, latency.n_runs)
-            report["memory_peak_mib_after_requests"] = memory_peak_mib(name)
-            memory["after_requests"] = memory_stat_mib(name)
-            batch = [titles[i % len(titles)] for i in range(max_titles)]
+            record_memory(name, "after_requests", memory, peaks)
+            batch = english_titles(max_titles)
             logger.info("file of %d titles", max_titles)
             probe = HealthProbe(f"{base_url}/health")
-            batch_start = time.perf_counter()
             probe.start()
-            try:
-                status, payload = post_titles_file(base_url, batch)
-            except (requests.RequestException, ValueError) as exc:
-                status, payload = type(exc).__name__, {}
-            report["largest_batch"] = {
-                "route": "/predict/file",
-                "n_titles": max_titles,
-                "n_titles_answered": payload.get("n_titles"),
-                "status": status,
-                "seconds": round(time.perf_counter() - batch_start, 1),
-                "health_probe_meanwhile": probe.stop(),
-            }
-            report["memory_peak_mib"] = memory_peak_mib(name)
-            memory["after_batch"] = memory_stat_mib(name)
+            report["largest_batch"] = timed_file(base_url, batch)
+            report["largest_batch"]["health_probe_meanwhile"] = probe.stop()
+            record_memory(name, "after_batch", memory, peaks)
             if state(name)["Running"]:
-                status, payload = post_titles_file(base_url, [*batch, titles[0]])
+                logger.info("file of %d dense titles", DENSE_TITLES)
+                report["dense_batch"] = timed_file(base_url, dense_titles(DENSE_TITLES))
+                record_memory(name, "after_dense", memory, peaks)
+            if state(name)["Running"]:
+                logger.info("two files of %d dense titles at once", CONCURRENT_TITLES)
+                report["concurrent_batches"] = concurrent_files(
+                    base_url, dense_titles(CONCURRENT_TITLES)
+                )
+                record_memory(name, "after_concurrent", memory, peaks)
+            report["memory_peak_mib"] = memory_peak_mib(name)
+            if state(name)["Running"]:
+                status, payload = post_titles_file(base_url, [*batch, batch[0]])
                 report["over_limit_file"] = {
                     "n_titles": max_titles + 1,
                     "status": status,
@@ -385,6 +446,7 @@ def measure_api(cfg: Config, args: argparse.Namespace, *, with_ui: bool) -> dict
                 logger.info("smoke test of the UI")
                 report["ui"] = smoke_ui(args.ui_image, name, network)
         report["memory_stat_mib"] = memory
+        report["memory_peak_mib_by_stage"] = peaks
         anon = [sample["anon"] for sample in memory.values() if "anon" in sample]
         report["memory_anon_max_mib"] = max(anon) if anon else None
         final = state(name)
@@ -401,9 +463,16 @@ def measure_api(cfg: Config, args: argparse.Namespace, *, with_ui: bool) -> dict
     return report
 
 
+def _files_answered(one_pass: dict[str, Any]) -> bool:
+    """Every file of the pass was answered 200: long titles, dense ones and concurrent ones."""
+    statuses = [one_pass.get(key, {}).get("status") for key in ("largest_batch", "dense_batch")]
+    statuses += one_pass.get("concurrent_batches", {}).get("statuses", [None])
+    return all(status == 200 for status in statuses)
+
+
 def evaluate_criterion(passes: list[dict[str, Any]]) -> dict[str, Any]:
     """No OOM and anon under target on all ``N_PASSES``, peak under target on most of them."""
-    completed = [p for p in passes if p.get("largest_batch", {}).get("status") == 200]
+    completed = [p for p in passes if _files_answered(p)]
     without_oom = [p for p in completed if not p["oom_killed"] and p.get("oom_kill_events") == 0]
     anon = [p for p in completed if (p.get("memory_anon_max_mib") or math.inf) < ANON_MAX_MIB]
     peak = [p for p in completed if (p.get("memory_peak_mib") or math.inf) < PEAK_MAX_MIB]
@@ -504,12 +573,17 @@ def main(argv: list[str] | None = None) -> int:
             "n_runs": cfg.evaluation.latency.n_runs,
             "requests": "sequential, back to back, titles of the demo examples",
         },
-        "batch_protocol": "one .txt file of max_batch_titles lines (the demo examples, repeated) "
-        "to /predict/file",
+        "batch_protocol": {
+            "largest_batch": f"max_batch_titles English titles of up to {TITLE_CHARS} characters",
+            "dense_batch": f"{DENSE_TITLES} punctuation titles of {TITLE_CHARS} characters "
+            "(not max_batch_titles: too slow at this CPU)",
+            "concurrent_batches": f"two files of {CONCURRENT_TITLES} dense titles at once",
+            "route": "/predict/file, one .txt file",
+        },
         "memory_method": "memory_peak_mib: /sys/fs/cgroup/memory.peak (page cache included); "
         "docker_stats: polled docker stats (inactive file cache excluded); anon: memory.stat read "
-        "after startup, after the latency requests and after the file (maximum of the three, not a "
-        "continuous peak). 1 MiB = 1048576 bytes.",
+        "after startup, after the latency requests and after each file stage (maximum of these, not "
+        "a continuous peak). 1 MiB = 1048576 bytes.",
         "passes": passes,
         "result": evaluate_criterion(passes),
         "history": history,

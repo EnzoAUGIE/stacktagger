@@ -9,6 +9,7 @@ import importlib.util
 
 import pytest
 
+from stacktagger.api.schemas import TITLE_MAX_LENGTH
 from tests.conftest import REPO_ROOT
 
 
@@ -27,6 +28,8 @@ def _pass(anon: float = 350.0, peak: float = 450.0, **changes) -> dict:
         "oom_kill_events": 0,
         "running_at_the_end": True,
         "largest_batch": {"status": 200},
+        "dense_batch": {"status": 200},
+        "concurrent_batches": {"statuses": [200, 200]},
         "memory_anon_max_mib": anon,
         "memory_peak_mib": peak,
     }
@@ -52,10 +55,22 @@ def test_criterion_met_with_one_peak_over_the_target(script):
         [_pass(), _pass(), _pass(anon=400.0)],
         [_pass(), _pass(peak=480.0), _pass(peak=512.0)],
         [_pass(), _pass(), _pass(largest_batch={"status": "TimeoutError"})],
+        [_pass(), _pass(), _pass(dense_batch={"status": "ConnectionError"})],
+        [_pass(), _pass(), _pass(concurrent_batches={"statuses": [200, "ConnectionError"]})],
         [_pass(), _pass(), {"oom_killed": False, "running_at_the_end": False}],
         [_pass(), _pass()],
     ],
-    ids=["oom", "oom-event", "anon", "two-peaks", "batch-failed", "never-up", "two-passes"],
+    ids=[
+        "oom",
+        "oom-event",
+        "anon",
+        "two-peaks",
+        "batch-failed",
+        "dense-failed",
+        "concurrent-failed",
+        "never-up",
+        "two-passes",
+    ],
 )
 def test_criterion_not_met(script, failing):
     assert script.evaluate_criterion(failing)["met"] is False
@@ -94,3 +109,17 @@ def test_history_of_a_new_report_is_carried_over_unchanged(script):
 def test_history_is_never_silently_lost(script):
     with pytest.raises(ValueError, match="history"):
         script.build_history(None, None)
+
+
+@pytest.mark.parametrize("kind", ["english_titles", "dense_titles"])
+def test_measured_titles_are_long_valid_and_reproducible(script, kind):
+    titles = getattr(script, kind)(20)
+    assert titles == getattr(script, kind)(20)
+    assert len(titles) == 20
+    assert all(290 <= len(t) <= TITLE_MAX_LENGTH and t == t.strip() for t in titles)
+
+
+def test_dense_titles_are_mostly_punctuation_and_english_ones_words(script):
+    assert not any(c.isalnum() for c in "".join(script.dense_titles(5)))
+    letters = "".join(script.english_titles(5)).replace(" ", "")
+    assert letters.isalpha()
