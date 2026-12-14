@@ -1,0 +1,96 @@
+"""T26 measurement script: acceptance criterion and kept history (pure functions, no Docker).
+
+Seams: ``evaluate_criterion(passes)`` and ``build_history(previous, first_run)``.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+
+import pytest
+
+from tests.conftest import REPO_ROOT
+
+
+@pytest.fixture(scope="module")
+def script():
+    path = REPO_ROOT / "scripts" / "measure_render.py"
+    spec = importlib.util.spec_from_file_location("measure_render", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _pass(anon: float = 350.0, peak: float = 450.0, **changes) -> dict:
+    report = {
+        "oom_killed": False,
+        "oom_kill_events": 0,
+        "running_at_the_end": True,
+        "largest_batch": {"status": 200},
+        "memory_anon_max_mib": anon,
+        "memory_peak_mib": peak,
+    }
+    return report | changes
+
+
+def test_criterion_met_with_one_peak_over_the_target(script):
+    result = script.evaluate_criterion([_pass(), _pass(peak=500.0), _pass(peak=479.9)])
+    assert result == {
+        "passes_completed": 3,
+        "passes_without_oom": 3,
+        "passes_anon_below_target": 3,
+        "passes_peak_below_target": 2,
+        "met": True,
+    }
+
+
+@pytest.mark.parametrize(
+    "failing",
+    [
+        [_pass(), _pass(), _pass(oom_killed=True)],
+        [_pass(), _pass(), _pass(oom_kill_events=1)],
+        [_pass(), _pass(), _pass(anon=400.0)],
+        [_pass(), _pass(peak=480.0), _pass(peak=512.0)],
+        [_pass(), _pass(), _pass(largest_batch={"status": "TimeoutError"})],
+        [_pass(), _pass(), {"oom_killed": False, "running_at_the_end": False}],
+        [_pass(), _pass()],
+    ],
+    ids=["oom", "oom-event", "anon", "two-peaks", "batch-failed", "never-up", "two-passes"],
+)
+def test_criterion_not_met(script, failing):
+    assert script.evaluate_criterion(failing)["met"] is False
+
+
+def _old_report(date: str, peaks: tuple[float, float]) -> dict:
+    variants = {
+        name: {
+            "models": [name],
+            "memory_peak_mib": peak,
+            "predict_compare": {"client_ms": {"p50": peak * 2, "p95": 0.0}},
+            "oom_killed": False,
+        }
+        for name, peak in zip(("three_models", "without_tfidf_linear"), peaks, strict=True)
+    }
+    return {"generated_at": date, "variants": variants}
+
+
+def test_history_keeps_the_peaks_and_compare_latency_of_the_two_first_runs(script):
+    first, second = _old_report("d1", (512.0, 491.1)), _old_report("d2", (512.0, 433.9))
+    history = script.build_history(second, first)
+    assert [run["generated_at"] for run in history["runs"]] == ["d1", "d2"]
+    assert history["runs"][0]["variants"]["without_tfidf_linear"] == {
+        "models": ["without_tfidf_linear"],
+        "memory_peak_mib": 491.1,
+        "predict_compare_client_p50_ms": 982.2,
+        "oom_killed": False,
+    }
+
+
+def test_history_of_a_new_report_is_carried_over_unchanged(script):
+    kept = {"runs": [{"generated_at": "d1", "variants": {}}]}
+    assert script.build_history({"history": kept, "passes": []}, None) == kept
+
+
+def test_history_is_never_silently_lost(script):
+    with pytest.raises(ValueError, match="history"):
+        script.build_history(None, None)

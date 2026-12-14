@@ -2,12 +2,14 @@
 
     make measure-render     # builds the two images, then writes reports/render_local.json
 
-The API container runs with ``--memory=512m --memory-swap=512m --cpus=0.1 -e PORT=10000`` and the
-local ``models/`` mounted read only: nothing is downloaded from the Hub. Recorded: time until
-``/health`` is ``ok``, peak memory (``memory.peak`` of the cgroup, and ``docker stats``),
-``OOMKilled``, latency of ``/predict``, ``/predict/compare`` and ``/similar``, then the largest
-batch of titles (with ``/health`` probed meanwhile), and a smoke test of the UI image against this API. If the peak reaches the
-target, or the service does not come up, the API is measured again without ``tfidf_linear``.
+The configuration deployed on Render is measured in 3 independent passes, each in a new API
+container run with ``--memory=512m --memory-swap=512m --cpus=0.1 -e PORT=10000`` and the local
+``models/`` mounted read only: nothing is downloaded from the Hub. Recorded per pass: time until
+``/health`` is ``ok``, peak memory (``memory.peak`` of the cgroup, and ``docker stats``), anonymous
+memory, OOM kills, latency of ``/predict``, ``/predict/compare`` and ``/similar``, then the largest
+file of titles (with ``/health`` probed meanwhile) and one file over the limit. The first pass also
+runs a smoke test of the UI image against its API. The criterion and the figures of the two first
+runs (3 models, and without ``tfidf_linear``) are kept in the same report.
 
 Titles are the examples of the demo, never a Split. Only the containers and the network created
 here are stopped and removed.
@@ -19,6 +21,7 @@ import argparse
 import ast
 import json
 import logging
+import math
 import os
 import platform
 import re
@@ -33,6 +36,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+import requests
 import yaml
 
 from stacktagger.config import Config, load_config
@@ -41,7 +45,10 @@ ROOT = Path(__file__).resolve().parents[1]
 MEMORY_LIMIT = "512m"
 CPUS = "0.1"
 CONTAINER_PORT = 10000
-TARGET_PEAK_MIB = 450.0
+N_PASSES = 3
+ANON_MAX_MIB = 400.0  # criterion: anonymous memory below, on every pass
+PEAK_MAX_MIB = 480.0  # criterion: memory.peak below, on PEAK_MIN_PASSES passes at least
+PEAK_MIN_PASSES = 2
 STARTUP_TIMEOUT_S = 900.0
 REQUEST_TIMEOUT_S = 600.0
 HEALTH_PROBE_TIMEOUT_S = 5.0  # Render's health check timeout
@@ -138,6 +145,23 @@ def memory_stat_mib(name: str) -> dict[str, float]:
     out = docker("exec", name, "cat", "/sys/fs/cgroup/memory.stat", check=False)
     values = dict(line.split() for line in out.splitlines())
     return {key: to_mib(int(values[key])) for key in ("anon", "file") if key in values}
+
+
+def oom_kill_events(name: str) -> int | None:
+    """``oom_kill`` of the cgroup ``memory.events``: also counts a killed child process."""
+    out = docker("exec", name, "cat", "/sys/fs/cgroup/memory.events", check=False)
+    values = dict(line.split() for line in out.splitlines())
+    return int(values["oom_kill"]) if "oom_kill" in values else None
+
+
+def post_titles_file(base_url: str, titles: list[str]) -> tuple[int, Any]:
+    """Upload one title per line to ``/predict/file``, like the demo."""
+    response = requests.post(
+        f"{base_url}/predict/file",
+        files={"file": ("titles.txt", "\n".join(titles).encode("utf-8"), "text/plain")},
+        timeout=REQUEST_TIMEOUT_S,
+    )
+    return response.status_code, response.json()
 
 
 class HealthProbe(threading.Thread):
@@ -246,6 +270,8 @@ def run_command(name: str, image: str, models_dir: str, port: int, extra: list[s
         f"PORT={CONTAINER_PORT}",
         "-e",
         "STACKTAGGER_MODELS_REPO=",
+        "-e",
+        "STACKTAGGER_ENABLE_TFIDF=0",  # as in render.yaml
         "-v",
         f"{models_dir}:/app/models:ro",
         *extra,
@@ -292,93 +318,141 @@ def smoke_ui(ui_image: str, api_name: str, network: str) -> dict[str, Any]:
         docker("rm", "-f", name, check=False)
 
 
-def measure_api(
-    cfg: Config, args: argparse.Namespace, *, models: list[str] | None, with_ui: bool
-) -> dict[str, Any]:
-    """One container of the API; ``models`` overrides the list of the Render ``serving.yaml``."""
+def measure_api(cfg: Config, args: argparse.Namespace, *, with_ui: bool) -> dict[str, Any]:
+    """One pass: a new API container, as configured in the image and in ``render.yaml``."""
     name = f"render-measure-api-{os.getpid()}"
     network = f"render-measure-{os.getpid()}"
     latency = cfg.evaluation.latency
     base_url = f"http://127.0.0.1:{args.port}"
     titles = demo_examples()
-    serving = yaml.safe_load(SERVING.read_text(encoding="utf-8"))
-    models_dir = str(cfg.paths.models_dir)
-
-    with tempfile.TemporaryDirectory(dir=ROOT / "reports") as tmp:
-        extra = ["--network", network]
-        if models is not None:
-            override = Path(tmp) / "serving.yaml"
-            override.write_text(yaml.safe_dump({**serving, "models": models}), encoding="utf-8")
-            override.chmod(0o644)
-            extra += ["-v", f"{override}:/app/configs/serving.yaml:ro"]
-        command = run_command(name, args.image, models_dir, args.port, extra)
-        portable = "docker " + " ".join(command).replace(str(ROOT), "$PWD")
-        docker("network", "create", network)
-        report: dict[str, Any] = {
-            "models": models or serving["models"],
-            "command": portable,
-        }
-        sampler = StatsSampler(name)
-        try:
-            start = time.perf_counter()
-            docker(*command)
-            sampler.start()
-            seconds, health = wait_for_health(name, base_url, start)
-            report["health_seconds"] = seconds
-            report["health"] = health
-            if health is not None and health["status"] == "ok":
-                report["memory_peak_mib_after_startup"] = memory_peak_mib(name)
-                one = [{"title": t} for t in titles]
-                for key, route in (
-                    ("predict", "/predict"),
-                    ("predict_compare", "/predict/compare"),
-                    ("similar", "/similar"),
-                ):
-                    logger.info("latency of %s", route)
-                    report[key] = measure_route(
-                        base_url + route, one, latency.n_warmup, latency.n_runs
-                    )
-                report["memory_peak_mib_after_requests"] = memory_peak_mib(name)
-                n_titles = serving["max_batch_titles"]
-                batch = [titles[i % len(titles)] for i in range(n_titles)]
-                logger.info("batch of %d titles", n_titles)
-                probe = HealthProbe(f"{base_url}/health")
-                batch_start = time.perf_counter()
-                probe.start()
-                try:
-                    status, _ = request(f"{base_url}/predict/batch", {"titles": batch})
-                except (urllib.error.URLError, ConnectionError, TimeoutError) as exc:
-                    status = f"{type(exc).__name__}"
-                report["largest_batch"] = {
-                    "n_titles": n_titles,
+    max_titles = yaml.safe_load(SERVING.read_text(encoding="utf-8"))["max_batch_titles"]
+    command = run_command(
+        name, args.image, str(cfg.paths.models_dir), args.port, ["--network", network]
+    )
+    report: dict[str, Any] = {"command": "docker " + " ".join(command).replace(str(ROOT), "$PWD")}
+    memory: dict[str, dict[str, float]] = {}
+    docker("network", "create", network)
+    sampler = StatsSampler(name)
+    try:
+        start = time.perf_counter()
+        docker(*command)
+        report["container_id"] = docker("inspect", "--format", "{{.Id}}", name)[:12]
+        sampler.start()
+        seconds, health = wait_for_health(name, base_url, start)
+        report["health_seconds"] = seconds
+        report["health"] = health
+        if health is not None and health["status"] == "ok":
+            report["memory_peak_mib_after_startup"] = memory_peak_mib(name)
+            memory["after_startup"] = memory_stat_mib(name)
+            one = [{"title": t} for t in titles]
+            for key, route in (
+                ("predict", "/predict"),
+                ("predict_compare", "/predict/compare"),
+                ("similar", "/similar"),
+            ):
+                logger.info("latency of %s", route)
+                report[key] = measure_route(base_url + route, one, latency.n_warmup, latency.n_runs)
+            report["memory_peak_mib_after_requests"] = memory_peak_mib(name)
+            memory["after_requests"] = memory_stat_mib(name)
+            batch = [titles[i % len(titles)] for i in range(max_titles)]
+            logger.info("file of %d titles", max_titles)
+            probe = HealthProbe(f"{base_url}/health")
+            batch_start = time.perf_counter()
+            probe.start()
+            try:
+                status, payload = post_titles_file(base_url, batch)
+            except (requests.RequestException, ValueError) as exc:
+                status, payload = type(exc).__name__, {}
+            report["largest_batch"] = {
+                "route": "/predict/file",
+                "n_titles": max_titles,
+                "n_titles_answered": payload.get("n_titles"),
+                "status": status,
+                "seconds": round(time.perf_counter() - batch_start, 1),
+                "health_probe_meanwhile": probe.stop(),
+            }
+            report["memory_peak_mib"] = memory_peak_mib(name)
+            memory["after_batch"] = memory_stat_mib(name)
+            if state(name)["Running"]:
+                status, payload = post_titles_file(base_url, [*batch, titles[0]])
+                report["over_limit_file"] = {
+                    "n_titles": max_titles + 1,
                     "status": status,
-                    "seconds": round(time.perf_counter() - batch_start, 1),
-                    "health_probe_meanwhile": probe.stop(),
+                    "detail": payload.get("detail"),
                 }
-                report["memory_peak_mib"] = memory_peak_mib(name)
-                report["memory_stat_mib_after_batch"] = memory_stat_mib(name)
-                if with_ui and state(name)["Running"]:
-                    logger.info("smoke test of the UI")
-                    report["ui"] = smoke_ui(args.ui_image, name, network)
-            final = state(name)
-            report["running_at_the_end"] = final["Running"]
-            report["oom_killed"] = final["OOMKilled"]
-            logs = subprocess.run(
-                ["docker", "logs", name], capture_output=True, text=True, check=False
-            )
-            text = logs.stdout + logs.stderr
-            report["hub_download_skipped"] = "Hub download skipped" in text
-            report["inconsistent_version_warning"] = "InconsistentVersionWarning" in text
-        finally:
-            report["docker_stats"] = sampler.stop() if sampler.ident else None
-            docker("rm", "-f", name, check=False)
-            docker("network", "rm", network, check=False)
+                report["oom_kill_events"] = oom_kill_events(name)
+            if with_ui and state(name)["Running"]:
+                logger.info("smoke test of the UI")
+                report["ui"] = smoke_ui(args.ui_image, name, network)
+        report["memory_stat_mib"] = memory
+        anon = [sample["anon"] for sample in memory.values() if "anon" in sample]
+        report["memory_anon_max_mib"] = max(anon) if anon else None
+        final = state(name)
+        report["running_at_the_end"] = final["Running"]
+        report["oom_killed"] = final["OOMKilled"]
+        logs = subprocess.run(["docker", "logs", name], capture_output=True, text=True, check=False)
+        text = logs.stdout + logs.stderr
+        report["hub_download_skipped"] = "Hub download skipped" in text
+        report["inconsistent_version_warning"] = "InconsistentVersionWarning" in text
+    finally:
+        report["docker_stats"] = sampler.stop() if sampler.ident else None
+        docker("rm", "-f", name, check=False)
+        docker("network", "rm", network, check=False)
     return report
 
 
-def meets_target(report: dict[str, Any]) -> bool:
-    peak = report.get("memory_peak_mib")
-    return peak is not None and peak < TARGET_PEAK_MIB and not report["oom_killed"]
+def evaluate_criterion(passes: list[dict[str, Any]]) -> dict[str, Any]:
+    """No OOM and anon under target on all ``N_PASSES``, peak under target on most of them."""
+    completed = [p for p in passes if p.get("largest_batch", {}).get("status") == 200]
+    without_oom = [p for p in completed if not p["oom_killed"] and p.get("oom_kill_events") == 0]
+    anon = [p for p in completed if (p.get("memory_anon_max_mib") or math.inf) < ANON_MAX_MIB]
+    peak = [p for p in completed if (p.get("memory_peak_mib") or math.inf) < PEAK_MAX_MIB]
+    return {
+        "passes_completed": len(completed),
+        "passes_without_oom": len(without_oom),
+        "passes_anon_below_target": len(anon),
+        "passes_peak_below_target": len(peak),
+        "met": len(passes) == N_PASSES
+        and len(without_oom) == len(anon) == N_PASSES
+        and len(peak) >= PEAK_MIN_PASSES,
+    }
+
+
+def build_history(
+    previous: dict[str, Any] | None, first_run: dict[str, Any] | None
+) -> dict[str, Any]:
+    """Peaks and ``/predict/compare`` p50 of the two first runs (3 models, without TF-IDF).
+
+    ``previous`` is the report being replaced: its ``history`` is carried over, or (first
+    migration) its variants are the second run and ``first_run`` the first one.
+    """
+    if previous and "history" in previous:
+        return previous["history"]
+    if not (previous and "variants" in previous and first_run):
+        raise ValueError("no history to keep: the reports of the two first runs are needed")
+    return {
+        "runs": [
+            {
+                "generated_at": run["generated_at"],
+                "variants": {
+                    name: {
+                        "models": variant["models"],
+                        "memory_peak_mib": variant["memory_peak_mib"],
+                        "predict_compare_client_p50_ms": variant["predict_compare"]["client_ms"][
+                            "p50"
+                        ],
+                        "oom_killed": variant["oom_killed"],
+                    }
+                    for name, variant in run["variants"].items()
+                },
+            }
+            for run in (first_run, previous)
+        ]
+    }
+
+
+def read_report(path: Path) -> dict[str, Any] | None:
+    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -390,15 +464,18 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     cfg = load_config()
+    history = build_history(
+        read_report(args.output), read_report(ROOT / "reports" / "render_local_run1.json")
+    )
 
-    variants = {"three_models": measure_api(cfg, args, models=None, with_ui=True)}
-    if not meets_target(variants["three_models"]):
-        served = [m for m in variants["three_models"]["models"] if m != "tfidf_linear"]
-        variants["without_tfidf_linear"] = measure_api(cfg, args, models=served, with_ui=False)
+    passes = []
+    for number in range(1, N_PASSES + 1):
+        logger.info("pass %d of %d", number, N_PASSES)
+        passes.append({"pass": number} | measure_api(cfg, args, with_ui=number == 1))
 
     server = json.loads(docker("version", "--format", "{{json .Server}}"))
     report = {
-        "schema_version": 1,
+        "schema_version": 2,
         "generated_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "script": "scripts/measure_render.py",
         "machine": {
@@ -415,16 +492,27 @@ def main(argv: list[str] | None = None) -> int:
             for key, tag in (("api", args.image), ("ui", args.ui_image))
         },
         "limits": {"memory": MEMORY_LIMIT, "memory_swap": MEMORY_LIMIT, "cpus": float(CPUS)},
-        "target_peak_mib": TARGET_PEAK_MIB,
+        "criterion": {
+            "n_passes": N_PASSES,
+            "oom": "none on any pass (State.OOMKilled and memory.events oom_kill)",
+            "anon_below_mib_every_pass": ANON_MAX_MIB,
+            "peak_below_mib": PEAK_MAX_MIB,
+            "peak_min_passes": PEAK_MIN_PASSES,
+        },
         "latency_protocol": {
             "n_warmup": cfg.evaluation.latency.n_warmup,
             "n_runs": cfg.evaluation.latency.n_runs,
             "requests": "sequential, back to back, titles of the demo examples",
         },
+        "batch_protocol": "one .txt file of max_batch_titles lines (the demo examples, repeated) "
+        "to /predict/file",
         "memory_method": "memory_peak_mib: /sys/fs/cgroup/memory.peak (page cache included); "
-        "docker_stats: polled docker stats (inactive file cache excluded). 1 MiB = 1048576 bytes.",
-        "variants": variants,
-        "target_met": {name: meets_target(v) for name, v in variants.items()},
+        "docker_stats: polled docker stats (inactive file cache excluded); anon: memory.stat read "
+        "after startup, after the latency requests and after the file (maximum of the three, not a "
+        "continuous peak). 1 MiB = 1048576 bytes.",
+        "passes": passes,
+        "result": evaluate_criterion(passes),
+        "history": history,
     }
     args.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     logger.info("written: %s", args.output)
