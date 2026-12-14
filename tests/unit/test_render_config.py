@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 RENDER_DIR = ROOT / "deploy" / "render"
 SERVING = RENDER_DIR / "serving.yaml"
 API_DOCKERFILE = RENDER_DIR / "api.Dockerfile"
+UI_DOCKERFILE = RENDER_DIR / "ui.Dockerfile"
 
 
 def _load_script(name: str):
@@ -132,10 +133,41 @@ def test_api_image_healthcheck_reads_the_port():
     assert "os.environ['PORT']" in check and "/health" in check
 
 
-@pytest.mark.parametrize("path", [API_DOCKERFILE], ids=["api"])
+@pytest.mark.parametrize("path", [API_DOCKERFILE, UI_DOCKERFILE], ids=["api", "ui"])
 def test_render_images_never_copy_models_data_or_secrets(path):
     for source in _copy_sources(path):
         parts = source.strip("./").split("/")
         assert parts[0] not in {"models", "data", "mlruns"}, source
         assert not parts[-1].startswith(".env") and source not in {".", "./"}
     assert "HF_TOKEN" not in path.read_text(encoding="utf-8")
+
+
+# --- ui.Dockerfile ------------------------------------------------------------------------------
+
+
+def test_ui_image_is_light_and_non_root():
+    instructions = _instructions(UI_DOCKERFILE)
+    code = "\n".join(instructions)
+    assert [i for i in instructions if i.startswith("USER ")][-1] == "USER 10001"
+    assert "'torch', 'mlflow', 'sklearn'" in code  # build fails if heavy packages sneak in
+    assert "--constraint /tmp/constraints.txt streamlit" in code
+    assert "--extra dl" not in code
+
+
+def test_ui_image_listens_on_port_with_exec_and_keeps_xsrf():
+    instructions = _instructions(UI_DOCKERFILE)
+    [cmd] = [i for i in instructions if i.startswith("CMD ")]
+    assert cmd.startswith('CMD ["sh", "-c", "exec streamlit run app/streamlit_app.py')
+    assert "--server.port=${PORT}" in cmd and "--server.address=0.0.0.0" in cmd
+    assert "enableXsrfProtection" not in "\n".join(instructions)
+    [check] = [i for i in instructions if i.startswith("HEALTHCHECK ")]
+    assert "os.environ['PORT']" in check and "/_stcore/health" in check
+
+
+def test_ui_image_hides_tracebacks_and_has_no_default_api_url():
+    env = _env(UI_DOCKERFILE)
+    assert env["STREAMLIT_CLIENT_SHOW_ERROR_DETAILS"] == "none"
+    assert env["PORT"] == "10000"
+    assert env["REPORTS_DIR"] == "/app/reports"
+    assert "API_URL" not in env
+    assert "ShowErrorDetailsConfigOptions" in UI_DOCKERFILE.read_text(encoding="utf-8")
