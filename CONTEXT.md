@@ -154,6 +154,14 @@ _Éviter_ : précision de recherche
 L'état du service quand un modèle attendu est absent : le service démarre quand même avec les modèles disponibles et signale l'absence.
 _Éviter_ : panne partielle, fallback
 
+**Réveil** :
+Le premier accès à un service mis en veille faute de trafic : l'hébergeur le redémarre, puis le service recharge ses modèles. L'utilisateur attend environ une minute ou plus et peut relancer.
+_Éviter_ : démarrage à froid (dans l'interface), panne
+
+**Parité** :
+L'accord entre deux façons d'exécuter le même encodeur (deux moteurs d'encodage), mesuré sur **Val** : embeddings, **Métrique principale** de **Val** et **Tag-overlap@5**. Elle autorise ou non à servir l'une à la place de l'autre.
+_Éviter_ : équivalence, validation
+
 **Lot de titres** :
 Ensemble de 1 à `max_batch_titles` **Titres** soumis en une fois, par JSON ou par fichier ; chaque **Titre** reçoit sa **Suggestion**.
 _Éviter_ : batch (en prose), fichier (le fichier n'est qu'un transport)

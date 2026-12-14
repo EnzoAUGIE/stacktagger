@@ -8,6 +8,10 @@ C'est le PoC du cours EPF « From PoC to Prod », industrialisé : MLflow, API F
 
 ## Démo
 
+**En ligne (URL attendue, à confirmer après la création des services Render) : <https://stacktagger-ui.onrender.com>**
+
+> Service gratuit : mise en veille après 15 min d'inactivité. Le premier chargement prend environ 1 min ou plus ; la démo affiche alors « L'API se réveille » et propose « Réessayer ». Déploiement : [`docs/deployment.md`](docs/deployment.md#render-t26).
+
 | Suggérer des tags | Questions similaires | Comparaison des modèles |
 |---|---|---|
 | ![Onglet « Suggérer des tags »](docs/img/demo-tags.png) | ![Onglet « Questions similaires »](docs/img/demo-similaires.png) | ![Onglet « Comparaison des modèles »](docs/img/demo-comparaison.png) |
@@ -18,7 +22,7 @@ Prérequis : [uv](https://docs.astral.sh/uv/), `make` et `git`. Sur Mac Apple Si
 
 ```bash
 git clone https://github.com/EnzoAUGIE/stacktagger.git && cd stacktagger
-make setup            # dépendances (extras dl, app, dev)
+make setup            # dépendances (extras dl, app, dev, serve)
 make data             # data/processed/ : dataset, Top-30, split unique
 make train-baseline   # entraîne naive, tfidf_linear et minilm_linear
 make test             # tests rapides
@@ -42,14 +46,20 @@ docker compose up --build
 
 L'API (:8000) et la démo (:8501) tournent dans deux conteneurs ; `models/` et `reports/` sont montés en lecture seule. Sans modèles entraînés, l'API démarre quand même, en Mode dégradé. Détails, profil MLflow et dépannage : [`docs/deployment.md`](docs/deployment.md).
 
-## Déploiement sur Hugging Face Spaces
+## Déploiement gratuit sur Render
+
+Deux services web Docker décrits par `render.yaml` : l'API, avec l'encodeur MiniLM en ONNX Runtime (sans torch), et la démo. Le déploiement est lancé à la main par le propriétaire du compte. Pas à pas, mesures sous 512 Mo et dépannage : [`docs/deployment.md`](docs/deployment.md#render-t26) ; décision : [ADR 0006](docs/adr/0006-render-et-onnx.md).
+
+## Alternative payante : Hugging Face Spaces
+
+La création de ces Spaces renvoie désormais une erreur 402 ; ce qui suit vaut pour un compte payant.
 
 Deux Spaces Docker : la démo Streamlit et l'API. Les liens sont **actifs après déploiement** (le déploiement est lancé à la main par le propriétaire du compte, jamais par la CI) :
 
 - démo : <https://huggingface.co/spaces/EnzoAUGIE/stacktagger> ;
 - API : <https://huggingface.co/spaces/EnzoAUGIE/stacktagger-api> (service : <https://enzoaugie-stacktagger-api.hf.space>, documentation : `/docs`).
 
-Routes de l'API : `GET /health`, `GET /models`, `POST /predict`, `POST /predict/batch`, `POST /predict/file`, `POST /predict/compare`, `POST /similar`, `GET /docs`. Les modèles ne sont pas dans l'image : ils sont téléchargés au démarrage depuis le dépôt `EnzoAUGIE/stacktagger-models` (Mode dégradé si l'un manque ; DistilBERT n'est pas servi par défaut). Le Space gratuit (CPU) se met en veille : la première requête peut demander une à deux minutes.
+Routes de l'API : `GET /health`, `GET /models`, `POST /predict`, `POST /predict/batch`, `POST /predict/file`, `POST /predict/compare`, `POST /similar`, `GET /docs`. Les modèles ne sont pas dans l'image : ils sont téléchargés au démarrage depuis le dépôt `EnzoAUGIE/stacktagger-models` (Mode dégradé si l'un manque ; DistilBERT n'est pas servi par défaut). Un Space sur CPU se met en veille : la première requête peut demander une à deux minutes.
 
 ```bash
 API=https://enzoaugie-stacktagger-api.hf.space
@@ -105,7 +115,7 @@ flowchart LR
     end
 ```
 
-La CI lance quatre jobs à chaque push : `lint` (ruff check et format), `test` (pytest et couverture, avec des modèles factices, sans torch), `regression` (réentraîne M1 depuis `data/raw/` et vérifie que son micro-F1 Val reste au-dessus du seuil de non-régression) et `docker` (construit les deux images, puis les deux images des Spaces Hugging Face, sans push ; démarre l'API sans modèles et vérifie le Mode dégradé, l'arrêt propre et les logs JSON). Interfaces : [`docs/architecture.md`](docs/architecture.md). Décisions : [`docs/adr/`](docs/adr/). Vocabulaire : [`CONTEXT.md`](CONTEXT.md).
+La CI lance cinq jobs à chaque push : `lint` (ruff check et format), `test` (pytest et couverture, avec des modèles factices, sans torch), `regression` (réentraîne M1 depuis `data/raw/` et vérifie que son micro-F1 Val reste au-dessus du seuil de non-régression) et `docker` (construit les deux images, puis les deux images des Spaces Hugging Face, sans push ; démarre l'API sans modèles et vérifie le Mode dégradé, l'arrêt propre et les logs JSON) et `render` (construit les deux images Render et les démarre sans réseau, avec et sans modèles factices). Interfaces : [`docs/architecture.md`](docs/architecture.md). Décisions : [`docs/adr/`](docs/adr/). Vocabulaire : [`CONTEXT.md`](CONTEXT.md).
 
 ## Données
 
@@ -251,7 +261,7 @@ Les points non bloquants relevés en revue sont suivis dans l'[issue #25](https:
   - **model registry** MLflow pour versionner et promouvoir le modèle servi ;
   - **monitoring de la latence et de la dérive** (distribution des scores, vocabulaire des titres) ;
   - **boucle de feedback** : les tags corrigés par l'utilisateur alimentent le réentraînement ;
-  - **ONNX / INT8** pour réduire latence et taille (DistilBERT et encodeur MiniLM) ;
+  - **ONNX** pour DistilBERT (l'encodeur MiniLM est déjà servi en ONNX fp32 sur Render ; l'int8 a été rejeté par la parité, ADR 0006) ;
   - **plus de tags** que le Top-30 et **le corps des questions** en entrée ;
   - **déploiement géré** (Cloud Run ou Kubernetes) de l'image Docker de l'API ;
   - **A/B test** de `minilm_linear` contre `tfidf_linear` sur le taux d'acceptation des tags suggérés ;
@@ -268,12 +278,12 @@ src/stacktagger/
   models/      base (TagModel), context, registry, encoder, naive, tfidf_linear, minilm_linear, distilbert
   search/      similarity (index MiniLM des titres)
   api/         main, schemas, dependencies, logging (FastAPI)
-  export/      (stretch : export ONNX, pas encore implémenté)
+  export/      onnx_export (encodeur MiniLM)
 app/           streamlit_app.py
 configs/       config.yaml, serving.yaml
 data/raw/      stackoverflow_posts.csv (versionné) ; data/processed/ est gitignoré
 docs/          PRD.md, TICKETS.md, EDA_FINDINGS.md, architecture.md, deployment.md
-  adr/         décisions d'architecture (0001 à 0005)
+  adr/         décisions d'architecture (0001 à 0006)
   model_cards/ une fiche par modèle
   img/         captures de la démo
 notebooks/     01_eda, 02_error_analysis, colab_train_distilbert
@@ -281,8 +291,9 @@ reports/       comparison.md, metrics/*.json, val_metrics.json, similarity.json,
                error_analysis.json, distilbert_experiments.json, figures/ (versionnés)
 tests/         unit/, integration/, fixtures/ (mini CSV, modèles et API factices)
 docker/        api.Dockerfile, app.Dockerfile
+deploy/        render/ (Dockerfiles, serving.yaml), hf_space_*/ (alternative payante)
 scripts/       bootstrap, création des issues, vérification DistilBERT
-docker-compose.yml  Makefile  pyproject.toml  uv.lock  .github/workflows/ci.yml
+render.yaml  docker-compose.yml  Makefile  pyproject.toml  uv.lock  .github/workflows/ci.yml
 CONTEXT.md     glossaire du domaine
 ```
 

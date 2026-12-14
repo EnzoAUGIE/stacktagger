@@ -6,6 +6,7 @@ No Docker daemon and no network: the files are read as text or parsed as YAML.
 from __future__ import annotations
 
 import importlib.util
+import json
 import re
 from pathlib import Path
 from typing import Any
@@ -217,3 +218,36 @@ def test_blueprint_holds_no_secret_value():
             if re.search(r"TOKEN|KEY|SECRET|PASSWORD", key):
                 assert "value" not in variable, key
     assert not re.search(r"hf_[A-Za-z0-9]{20,}", BLUEPRINT.read_text(encoding="utf-8"))
+
+
+# --- documented figures --------------------------------------------------------------------------
+
+MEASURED = re.compile(r"(?<![\w.,])(\d+\.\d+) (MiB|ms|s)\b")
+SOURCES = ("render_local.json", "render_local_run1.json", "onnx_parity.json")
+
+
+def _numbers(value: Any) -> set[float]:
+    if isinstance(value, dict):
+        return set().union(*map(_numbers, value.values())) if value else set()
+    if isinstance(value, list):
+        return set().union(*map(_numbers, value)) if value else set()
+    return {float(value)} if isinstance(value, int | float) else set()
+
+
+def _render_section() -> str:
+    text = (ROOT / "docs" / "deployment.md").read_text(encoding="utf-8")
+    return text.split("\n## Render (T26)\n")[1].split("\n## ")[0]
+
+
+@pytest.mark.parametrize("document", ["deployment", "adr"])
+def test_every_measured_figure_of_the_docs_comes_from_a_report(document):
+    if document == "deployment":
+        text = _render_section()
+    else:
+        text = (ROOT / "docs" / "adr" / "0006-render-et-onnx.md").read_text(encoding="utf-8")
+    known: set[float] = set()
+    for name in SOURCES:
+        known |= _numbers(json.loads((ROOT / "reports" / name).read_text(encoding="utf-8")))
+    cited = [float(number) for number, _unit in MEASURED.findall(text)]
+    assert cited
+    assert sorted(set(cited) - known) == []
