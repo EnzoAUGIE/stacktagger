@@ -111,3 +111,27 @@ T00 ─▶ T01 ─▶ T02 ─┬─▶ T03 ─┬─▶ T04 (M0)
 
 ### T20 — Logging & dérive simulée · COULD
 - Les prédictions de l'API sont journalisées (JSONL) ; notebook de dérive (distribution des scores/longueurs : référence vs flux simulé).
+
+## Phase 6 — exigences du cours (branche `feat/prof-requirements`)
+
+> Issues GitHub : T21 = #26, T22 = #27, T23 = #28, T24 = #29, T25 = #30. Ordre : T21, T22 → T23, T24, T25.
+
+### T21 — Checkpoints DistilBERT (best/last) et reprise d'entraînement · MUST
+- Checkpoints dans `models/distilbert/checkpoints/seed-<n>/` (clé `paths.distilbert_checkpoints`, gitignorés, exclus de la taille du modèle livré) ; `CheckpointStore` atomique ; `--resume` et `make train-bert-resume`.
+- **Critères :** reprise identique à un entraînement sans interruption (CPU, backbone minuscule) ; crash pendant l'écriture sans perte du checkpoint précédent ; configuration incompatible refusée explicitement.
+
+### T22 — API : prédiction par lot (JSON) et par fichier (CSV/TXT) · MUST
+- `POST /predict/batch` et `POST /predict/file` ; limites 2 Mo / 1000 titres dans `serving.yaml` ; codes 413, 415, 422 ; logs sans titre.
+- **Critères :** tests `TestClient` (200, 404, 413, 415, 422, 503) ; un seul `predict_proba` par lot.
+
+### T23 — Démo Streamlit : onglet « Prédiction par fichier » · MUST
+- `ApiClient.predict_file`, `results_to_csv`, `example_csv` ; 4e onglet. Dépend de T22.
+- **Critères :** tests client, contrat et `AppTest`.
+
+### T24 — Déploiement sur deux Hugging Face Spaces Docker · MUST
+- Spaces API et démo, téléchargement des modèles depuis le Hub, CORS, job CI sans push. Dépend de T22.
+- **Critères :** voir l'issue #29.
+
+### T25 — CI : actions épinglées par SHA, dependabot et corrections SonarCloud · MUST
+- SHA complets, `permissions: contents: read`, dependabot, S5145, S8705, S930.
+- **Critères :** voir l'issue #30.
