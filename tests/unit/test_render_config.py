@@ -6,7 +6,6 @@ No Docker daemon and no network: the files are read as text or parsed as YAML.
 from __future__ import annotations
 
 import importlib.util
-import re
 from pathlib import Path
 from typing import Any
 

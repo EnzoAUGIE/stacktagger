@@ -5,7 +5,8 @@ missing), and the MiniLM encoder is warmed up there too (``TaggingService.warm_u
 
 HTTP codes: 422 invalid body, 404 unknown model or model not enabled in ``serving.yaml``, 503
 enabled model or similarity index not loaded; ``/health`` always answers 200 with ``status``
-``"ok"`` or ``"degraded"``. The batch routes add 413 (body, file or batch too large) and 415
+``"ok"`` or ``"degraded"``. With ``require_healthy`` (Render, T26) the startup fails instead of
+serving a degraded service. The batch routes add 413 (body, file or batch too large) and 415
 (file format), see ``stacktagger.api.uploads``.
 """
 
@@ -56,6 +57,12 @@ from stacktagger.models.registry import UnknownModelError
 # Not ``__name__``: it is "__main__" under ``python -m stacktagger.api.main``.
 logger = logging.getLogger("stacktagger.api.main")
 
+STARTUP_REFUSED = "Démarrage refusé"
+STARTUP_HINT = (
+    "vérifiez que la révision STACKTAGGER_MODELS_REVISION contient l'encodeur ONNX "
+    "(docs/deployment.md, section Render)"
+)
+
 
 def _service(request: Request) -> TaggingService:
     return request.app.state.service
@@ -69,18 +76,36 @@ def _error(status_code: int) -> Callable[[Request, Exception], Awaitable[JSONRes
     return handler
 
 
+def _check_healthy(service: TaggingService) -> None:
+    """Raise (after logging) when ``service`` is degraded: strict startup."""
+    health = service.health()
+    if health.status == "ok":
+        return
+    similarity = "" if health.similarity_available else service.similarity_reason
+    message = (
+        f"{STARTUP_REFUSED} : service dégradé, models_unavailable={health.models_unavailable}, "
+        f"similarité : {similarity or 'disponible'} ; {STARTUP_HINT}"
+    )
+    logger.error(message)
+    raise RuntimeError(message)
+
+
 async def _upload_error(request: Request, exc: Exception) -> JSONResponse:
     assert isinstance(exc, UploadError)
     return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
 
 
 def create_app(
-    service: TaggingService | None = None, *, cors_origins: Sequence[str] = ()
+    service: TaggingService | None = None,
+    *,
+    cors_origins: Sequence[str] = (),
+    require_healthy: bool = False,
 ) -> FastAPI:
     """The API; without ``service``, it is built from the configuration at startup.
 
     ``cors_origins``: browser origins allowed to call the API (``serving.yaml``); empty = no
-    CORS header at all.
+    CORS header at all. ``require_healthy``: the startup fails if the service is degraded once
+    the encoder is warmed up.
     """
 
     @asynccontextmanager
@@ -91,6 +116,8 @@ def create_app(
             configure_json_logging(serving.log_level)
             app.state.service = TaggingService.from_config(cfg, serving)
         app.state.service.warm_up()
+        if require_healthy:
+            _check_healthy(app.state.service)
         yield
 
     app = FastAPI(
@@ -186,8 +213,8 @@ def create_app(
     return app
 
 
-def main() -> int:
-    """Serve the API on the host and port of ``serving.yaml``.
+def main(*, port: int | None = None, require_healthy: bool = False) -> int:
+    """Serve the API on the host and port of ``serving.yaml`` (``port`` overrides it).
 
     Logging stays ours (JSON): no uvicorn ``log_config``, and no uvicorn access log since the
     middleware already emits one ``request`` event per HTTP request.
@@ -195,9 +222,9 @@ def main() -> int:
     serving = load_serving_config(load_config())
     configure_json_logging(serving.log_level)
     uvicorn.run(
-        create_app(cors_origins=serving.cors_origins),
+        create_app(cors_origins=serving.cors_origins, require_healthy=require_healthy),
         host=serving.host,
-        port=serving.port,
+        port=serving.port if port is None else port,
         log_level=serving.log_level.lower(),
         log_config=None,
         access_log=False,
