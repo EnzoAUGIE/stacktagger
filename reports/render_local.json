@@ -1,0 +1,200 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-12-14T12:36:49Z",
+  "script": "scripts/measure_render.py",
+  "machine": {
+    "platform": "macOS-27.0.1-arm64-arm-64bit",
+    "arch": "arm64",
+    "cpu_count": 8,
+    "docker_server": "29.10.1 linux/arm64"
+  },
+  "images": {
+    "api": {
+      "tag": "stacktagger-render-api:local",
+      "id": "sha256:7dfeab74676cf3d2701718ffa18f7bf27c85e57ec41ca2b71899bf84f3f3a9c5"
+    },
+    "ui": {
+      "tag": "stacktagger-render-ui:local",
+      "id": "sha256:dc4030244837e55fc6245f795ca68f9e0b04f159ce337e05de02fe8fc2e9d9d1"
+    }
+  },
+  "limits": {
+    "memory": "512m",
+    "memory_swap": "512m",
+    "cpus": 0.1
+  },
+  "target_peak_mib": 450.0,
+  "latency_protocol": {
+    "n_warmup": 5,
+    "n_runs": 100,
+    "requests": "sequential, back to back, titles of the demo examples"
+  },
+  "memory_method": "memory_peak_mib: /sys/fs/cgroup/memory.peak (page cache included); docker_stats: polled docker stats (inactive file cache excluded). 1 MiB = 1048576 bytes.",
+  "variants": {
+    "three_models": {
+      "models": [
+        "minilm_linear",
+        "tfidf_linear",
+        "naive"
+      ],
+      "command": "docker run -d --init --no-healthcheck --name render-measure-api-90043 --memory=512m --memory-swap=512m --cpus=0.1 -e PORT=10000 -e STACKTAGGER_MODELS_REPO= -v $PWD/models:/app/models:ro --network render-measure-90043 -p 127.0.0.1:10000:10000 stacktagger-render-api:local",
+      "health_seconds": 61.5,
+      "health": {
+        "status": "ok",
+        "default_model": "minilm_linear",
+        "models_loaded": [
+          "minilm_linear",
+          "tfidf_linear",
+          "naive"
+        ],
+        "models_unavailable": {},
+        "similarity_available": true
+      },
+      "memory_peak_mib_after_startup": 491.4,
+      "predict": {
+        "client_ms": {
+          "p50": 304.5,
+          "p95": 493.3
+        },
+        "server_latency_ms": {
+          "p50": 294.9,
+          "p95": 394.8
+        }
+      },
+      "predict_compare": {
+        "client_ms": {
+          "p50": 2807.1,
+          "p95": 3409.2
+        }
+      },
+      "similar": {
+        "client_ms": {
+          "p50": 209.7,
+          "p95": 304.1
+        },
+        "server_latency_ms": {
+          "p50": 198.1,
+          "p95": 294.1
+        }
+      },
+      "memory_peak_mib_after_requests": 491.4,
+      "largest_batch": {
+        "n_titles": 1000,
+        "status": 200,
+        "seconds": 154.5,
+        "health_probe_meanwhile": {
+          "timeout_s": 5.0,
+          "n_ok": 31,
+          "n_failed": 0,
+          "max_ok_ms": 993.5
+        }
+      },
+      "memory_peak_mib": 512.0,
+      "memory_stat_mib_after_batch": {
+        "anon": 368.6,
+        "file": 131.9
+      },
+      "ui": {
+        "health_seconds": 57.9,
+        "memory_peak_mib_server_without_session": 65.6,
+        "oom_killed": false,
+        "scripted_session": {
+          "exceptions": 0,
+          "errors": [],
+          "status": [
+            "Statut : ok"
+          ],
+          "models_shown": [
+            "minilm_linear",
+            "tfidf_linear",
+            "naive"
+          ]
+        }
+      },
+      "running_at_the_end": true,
+      "oom_killed": false,
+      "hub_download_skipped": true,
+      "inconsistent_version_warning": false,
+      "docker_stats": {
+        "max_mib": 376.5,
+        "n_samples": 281,
+        "mean_interval_s": 2.28
+      }
+    },
+    "without_tfidf_linear": {
+      "models": [
+        "minilm_linear",
+        "naive"
+      ],
+      "command": "docker run -d --init --no-healthcheck --name render-measure-api-90043 --memory=512m --memory-swap=512m --cpus=0.1 -e PORT=10000 -e STACKTAGGER_MODELS_REPO= -v $PWD/models:/app/models:ro --network render-measure-90043 -v $PWD/reports/tmpjnnr9hxu/serving.yaml:/app/configs/serving.yaml:ro -p 127.0.0.1:10000:10000 stacktagger-render-api:local",
+      "health_seconds": 56.1,
+      "health": {
+        "status": "ok",
+        "default_model": "minilm_linear",
+        "models_loaded": [
+          "minilm_linear",
+          "naive"
+        ],
+        "models_unavailable": {},
+        "similarity_available": true
+      },
+      "memory_peak_mib_after_startup": 409.7,
+      "predict": {
+        "client_ms": {
+          "p50": 301.0,
+          "p95": 399.0
+        },
+        "server_latency_ms": {
+          "p50": 291.8,
+          "p95": 301.6
+        }
+      },
+      "predict_compare": {
+        "client_ms": {
+          "p50": 302.3,
+          "p95": 399.4
+        }
+      },
+      "similar": {
+        "client_ms": {
+          "p50": 202.0,
+          "p95": 298.9
+        },
+        "server_latency_ms": {
+          "p50": 195.2,
+          "p95": 287.9
+        }
+      },
+      "memory_peak_mib_after_requests": 409.7,
+      "largest_batch": {
+        "n_titles": 1000,
+        "status": 200,
+        "seconds": 162.7,
+        "health_probe_meanwhile": {
+          "timeout_s": 5.0,
+          "n_ok": 32,
+          "n_failed": 0,
+          "max_ok_ms": 4296.4
+        }
+      },
+      "memory_peak_mib": 433.9,
+      "memory_stat_mib_after_batch": {
+        "anon": 325.3,
+        "file": 94.0
+      },
+      "running_at_the_end": true,
+      "oom_killed": false,
+      "hub_download_skipped": true,
+      "inconsistent_version_warning": false,
+      "docker_stats": {
+        "max_mib": 336.6,
+        "n_samples": 134,
+        "mean_interval_s": 2.28
+      }
+    }
+  },
+  "target_met": {
+    "three_models": false,
+    "without_tfidf_linear": true
+  }
+}

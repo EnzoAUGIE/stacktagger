@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := help
 .PHONY: help setup setup-extra data train-baseline train-bert train-bert-resume index evaluate report val-summary experiments-summary error-analysis all mlflow serve app \
-	test test-slow cov lint format docker docker-down docker-logs export-onnx onnx-parity
+	test test-slow cov lint format docker docker-down docker-logs export-onnx onnx-parity measure-render
 
 help: ## Liste les cibles disponibles
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-16s %s\n", $$1, $$2}'
@@ -84,3 +84,8 @@ export-onnx: ## Exporte l'encodeur MiniLM en ONNX (fp32 + int8 candidat, T26, ex
 
 onnx-parity: ## Parité ONNX / torch sur Val vers reports/onnx_parity.json (T26)
 	uv run python -m stacktagger.onnx_parity
+
+measure-render: ## Mesure les images Render (512 Mo, 0,1 CPU) vers reports/render_local.json (T26)
+	docker build -f deploy/render/api.Dockerfile -t stacktagger-render-api:local .
+	docker build -f deploy/render/ui.Dockerfile -t stacktagger-render-ui:local .
+	uv run python scripts/measure_render.py
