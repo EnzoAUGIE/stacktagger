@@ -122,3 +122,24 @@ def test_frequency_insight_reports_the_significance(analysis):
     frequency = next(i for i in analysis["insights"] if i["id"] == "frequency-f1")
     assert set(frequency["values"]["spearman_p"]) == set(analysis["models"])
     assert "significative" in frequency["text"]
+
+
+def test_pivot_table_sort_keyword_is_a_real_pandas_parameter(code):
+    """ipython:S930 on ``sort=False`` is a false positive: the keyword exists in pandas."""
+    import ast
+    import inspect
+
+    import pandas as pd
+
+    calls = [
+        node
+        for node in ast.walk(ast.parse(code.replace("%", "#%")))
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "pivot_table"
+    ]
+    assert calls, "pivot_table call not found"
+    accepted = inspect.signature(pd.pivot_table).parameters
+    for call in calls:
+        assert {kw.arg for kw in call.keywords} <= set(accepted)
+        assert any(kw.arg == "sort" for kw in call.keywords)

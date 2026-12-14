@@ -16,6 +16,8 @@ VALID_SERVING = {
     "host": "0.0.0.0",
     "port": 8000,
     "log_level": "INFO",
+    "max_upload_bytes": 2_000_000,
+    "max_batch_titles": 1000,
 }
 
 
@@ -72,3 +74,23 @@ def test_the_real_serving_yaml_loads(real_config):
     assert serving.default_model == "minilm_linear"
     assert serving.similarity is True
     assert serving.port == 8000
+
+
+def test_batch_request_needs_at_least_one_title_and_strips_each():
+    from stacktagger.api.schemas import BatchPredictRequest
+
+    request = BatchPredictRequest(titles=["  How to use LINQ?  ", "abc"])
+    assert request.titles == ["How to use LINQ?", "abc"]
+    assert (request.model, request.top_k) == (None, 5)
+    with pytest.raises(ValidationError):
+        BatchPredictRequest(titles=[])
+    with pytest.raises(ValidationError):
+        BatchPredictRequest(titles=["abc", "ab"])
+    with pytest.raises(ValidationError):
+        BatchPredictRequest(titles=["abc"], top_k=51)
+
+
+def test_real_serving_yaml_declares_the_documented_limits(real_config):
+    serving = load_serving_config(real_config)
+    assert serving.max_upload_bytes == 2_000_000
+    assert serving.max_batch_titles == 1000

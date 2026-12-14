@@ -17,6 +17,7 @@ from stacktagger.api.dependencies import (
     SimilarityUnavailableError,
     TaggingService,
 )
+from stacktagger.api.uploads import PayloadTooLargeError, UploadLimits
 from stacktagger.data.make_dataset import build_dataset
 from stacktagger.metrics import apply_thresholds
 from stacktagger.models.registry import ModelUnavailableError, UnknownModelError
@@ -27,6 +28,7 @@ from tests.fixtures.fake_models import ConstantModel, KeywordModel
 
 LABELS = ["c#", "python", "jquery", "java", "php", "sql", "c"]
 TITLE = "How to call a python script from c#"
+LIMITS = UploadLimits(max_bytes=2_000_000, max_titles=1000)
 
 
 def _keyword() -> KeywordModel:
@@ -44,6 +46,7 @@ def _constant() -> ConstantModel:
 
 def _serving(models: list[str], default: str = "minilm_linear", **kw) -> ServingConfig:
     base = {"similarity": True, "host": "127.0.0.1", "port": 8000, "log_level": "INFO"}
+    base |= {"max_upload_bytes": 2_000_000, "max_batch_titles": 1000}
     return ServingConfig(models=models, default_model=default, **{**base, **kw})
 
 
@@ -57,6 +60,7 @@ def _service(tmp_path: Path, models: dict, unavailable: dict | None = None, **kw
         models_dir=tmp_path / "models",
         metrics_dir=tmp_path / "reports" / "metrics",
         default_k=kw.pop("default_k", 5),
+        limits=kw.pop("limits", LIMITS),
         similarity_enabled=kw.pop("similarity_enabled", True),
     )
 
@@ -329,3 +333,124 @@ def test_models_info_reads_version_size_and_test_metrics(tmp_path):
     assert distilbert.version is None
     assert distilbert.size_mb is None
     assert distilbert.test_metrics is None
+
+
+def test_models_info_size_excludes_the_training_checkpoints(tmp_path):
+    model_dir = tmp_path / "models" / "distilbert"
+    (model_dir / "checkpoints" / "seed-42").mkdir(parents=True)
+    (model_dir / "weights.bin").write_bytes(b"\0" * 500_000)
+    (model_dir / "checkpoints" / "seed-42" / "e0001.last.safetensors").write_bytes(b"\0" * 900_000)
+
+    service = _service(tmp_path, {"distilbert": _constant()}, default_model="distilbert")
+    service.checkpoints_dir = model_dir / "checkpoints"
+
+    assert service.models_info()[0].size_mb == pytest.approx(0.5, abs=0.01)
+
+
+# --- suggest_batch (T22) ---------------------------------------------------------------
+
+BATCH_TITLES = [
+    "How to call a python script from c#",
+    "java stream filter",
+    "php and sql join",
+    "nothing relevant here at all",
+]
+
+
+class CountingModel(KeywordModel):
+    """KeywordModel that records the size of every ``predict_proba`` call."""
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self.calls: list[int] = []
+
+    def predict_proba(self, texts):
+        self.calls.append(len(texts))
+        return super().predict_proba(texts)
+
+
+def _counting() -> CountingModel:
+    model = CountingModel(LABELS, {}, 0)
+    model.thresholds = np.array([0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 2.0])
+    return model
+
+
+def test_suggest_batch_calls_predict_proba_once_for_all_the_titles(tmp_path):
+    model = _counting()
+    service = _service(tmp_path, {"minilm_linear": model})
+    service.suggest_batch(BATCH_TITLES, None, 3, source="json")
+    assert model.calls == [len(BATCH_TITLES)]
+
+
+def test_suggest_batch_gives_each_title_the_suggestion_of_suggest(tmp_path):
+    service = _service(tmp_path, {"minilm_linear": _counting()})
+    batch = service.suggest_batch(BATCH_TITLES, "minilm_linear", 4, source="file")
+    assert batch.model == "minilm_linear" and batch.n_titles == 4
+    assert [p.index for p in batch.predictions] == [0, 1, 2, 3]
+    assert [p.title for p in batch.predictions] == BATCH_TITLES
+    for prediction in batch.predictions:
+        alone = service.suggest(prediction.title, "minilm_linear", 4)
+        assert prediction.tags == alone.tags
+    assert batch.latency_ms >= 0
+
+
+def test_suggest_batch_ranks_ties_in_label_order_like_suggest(tmp_path):
+    constant = _constant()
+    service = _service(tmp_path, {"minilm_linear": constant})
+    batch = service.suggest_batch(["abc", "def"], None, 7, source="json")
+    alone = service.suggest("abc", None, 7)
+    assert [t.tag for t in batch.predictions[1].tags] == [t.tag for t in alone.tags]
+
+
+def test_suggest_batch_resolves_models_like_suggest(tmp_path):
+    service = _service(
+        tmp_path,
+        {"minilm_linear": _constant()},
+        {"distilbert": "absent"},
+        served=["minilm_linear", "distilbert"],
+    )
+    with pytest.raises(ModelNotLoadedError):
+        service.suggest_batch(["abc"], "distilbert", 3, source="json")
+    with pytest.raises(UnknownModelError):
+        service.suggest_batch(["abc"], "nope", 3, source="json")
+
+
+def test_suggest_batch_refuses_more_titles_than_the_limit_before_predicting(tmp_path):
+    model = _counting()
+    service = _service(
+        tmp_path,
+        {"minilm_linear": model},
+        limits=UploadLimits(max_bytes=1_000, max_titles=2),
+    )
+    with pytest.raises(PayloadTooLargeError):
+        service.suggest_batch(["abc", "def", "ghi"], None, 3, source="json")
+    assert model.calls == []
+
+
+def test_suggest_batch_logs_counts_only_never_titles_or_tags(tmp_path, caplog):
+    service = _service(tmp_path, {"minilm_linear": _counting()})
+    with caplog.at_level("INFO", logger="stacktagger.api.dependencies"):
+        service.suggest_batch(BATCH_TITLES, None, 3, source="file")
+    (record,) = [r for r in caplog.records if getattr(r, "event", "") == "batch_prediction"]
+    assert (record.model, record.n_titles, record.source) == ("minilm_linear", 4, "file")
+    assert record.latency_ms >= 0
+    assert not hasattr(record, "title") and not hasattr(record, "tags")
+    for title in BATCH_TITLES:
+        assert title not in caplog.text
+
+
+def test_serving_config_exposes_the_upload_limits():
+    serving = _serving(["minilm_linear"], max_upload_bytes=123, max_batch_titles=7)
+    assert serving.upload_limits == UploadLimits(max_bytes=123, max_titles=7)
+
+
+@pytest.mark.parametrize("key", ["max_upload_bytes", "max_batch_titles"])
+def test_serving_config_limits_must_be_positive(key):
+    with pytest.raises(ValueError, match=key):
+        _serving(["minilm_linear"], **{key: 0})
+
+
+def test_from_config_passes_the_serving_limits_to_the_service(tmp_project):
+    serving = _serving(["naive"], default="naive", max_upload_bytes=500, max_batch_titles=3)
+    service = TaggingService.from_config(tmp_project, serving, loader=lambda n, c: _constant())
+    assert service.limits == UploadLimits(max_bytes=500, max_titles=3)

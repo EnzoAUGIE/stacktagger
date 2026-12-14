@@ -1,8 +1,15 @@
-"""Short DistilBERT check: 300 Train titles, 1 epoch, 1 seed, on MPS.
+"""Short DistilBERT check of training and of checkpoint resume (T21).
 
-Validates the training loop end to end and measures the duration of one epoch, without the full
-``make train-bert`` run. Reads Train and Val only (never Test) and saves the model into a
-temporary directory that is deleted on exit: nothing is written into the models directory.
+Runs on 300 Train titles and 300 Val titles (never Test), 1 seed, 2 epochs:
+
+1. a reference run without interruption;
+2. a run killed right after the epoch-1 checkpoint (simulated crash);
+3. a ``fit(resume=True)`` that must complete epoch 2 and give the same history and scores.
+
+Everything (checkpoints included) goes to a temporary directory deleted on exit: nothing is
+written into ``models/``, ``mlruns/`` or ``reports/``. Device: ``models.distilbert.device`` of the
+config. The comparison is exact on CPU; on MPS or CUDA the resume is only equivalent, so scores
+are compared within ``TOLERANCE``.
 
 Usage (Hugging Face cache only, no download)::
 
@@ -11,79 +18,107 @@ Usage (Hugging Face cache only, no download)::
 
 from __future__ import annotations
 
-import json
+import dataclasses
 import logging
 import tempfile
 import time
 from pathlib import Path
+from typing import Any
+
+import numpy as np
 
 from stacktagger.config import load_config, setup_logging
 from stacktagger.data.load import load_split
+from stacktagger.models import distilbert
+from stacktagger.models.checkpoint import CheckpointStore
 from stacktagger.models.context import ModelContext
 from stacktagger.models.distilbert import DistilBertModel
-from stacktagger.tracking import mlflow_run
 
 logger = logging.getLogger("verify_distilbert_short")
 
-SUBSAMPLE_SIZE = 300  # Train titles used by this check (validated constant, not a config key)
-EXPECTED_DEVICE = "mps"
+SUBSAMPLE_SIZE = 300  # Train and Val titles used by this check (not a config key)
+N_EPOCHS = 2
+INTERRUPT_AFTER_COMMITS = 1  # crash right after the epoch-1 checkpoint
+TOLERANCE = 1e-4  # max |score difference| accepted between reference and resumed runs
+
+
+class SimulatedCrash(Exception):
+    """Raised right after the n-th checkpoint was committed."""
+
+
+def _crashing_store(after: int) -> type[CheckpointStore]:
+    commits = {"count": 0}
+
+    class Crashing(CheckpointStore):
+        def commit(self, *args: Any, **kwargs: Any):  # noqa: ANN202
+            checkpoint = super().commit(*args, **kwargs)
+            commits["count"] += 1
+            if commits["count"] == after:
+                raise SimulatedCrash
+            return checkpoint
+
+    return Crashing
 
 
 def main() -> int:
-    """Run the short check; return 1 if training did not run on MPS."""
+    """Run the check; return 1 if the resumed run differs from the reference."""
     setup_logging()
     cfg = load_config()
     train, val = load_split(cfg, "train"), load_split(cfg, "val")
-    full_params = cfg.models["distilbert"]
-    params = {**full_params, "max_epochs": 1, "seeds": [cfg.seed]}
-    model = DistilBertModel(train.labels, params, cfg.seed, context=ModelContext.from_config(cfg))
+    X_train, Y_train = train.titles[:SUBSAMPLE_SIZE], train.Y[:SUBSAMPLE_SIZE]
+    X_val, Y_val = val.titles[:SUBSAMPLE_SIZE], val.Y[:SUBSAMPLE_SIZE]
+    params = {
+        **cfg.models["distilbert"],
+        "max_epochs": N_EPOCHS,
+        "early_stopping_patience": N_EPOCHS,
+        "seeds": [cfg.seed],
+    }
 
-    tags = {"model": "distilbert", "stage": "verify"}
-    with mlflow_run(cfg, "verify-distilbert-short", tags=tags) as run:
-        started = time.perf_counter()
-        model.fit(train.titles[:SUBSAMPLE_SIZE], train.Y[:SUBSAMPLE_SIZE], val.titles, val.Y)
-        fit_time_s = time.perf_counter() - started
-        if run is not None:
-            import mlflow
-
-            mlflow.log_dict({"device": model.device, "history": model.history}, "verify.json")
-            mlflow.log_metric("fit_time_s", fit_time_s)
+    def build(directory: Path) -> DistilBertModel:
+        context = dataclasses.replace(
+            ModelContext.from_config(cfg), checkpoints_dir=directory / "checkpoints"
+        )
+        return DistilBertModel(train.labels, params, cfg.seed, context=context)
 
     with tempfile.TemporaryDirectory() as tmp:
-        model.save(Path(tmp) / "distilbert")
-        saved = sorted(p.name for p in (Path(tmp) / "distilbert").iterdir())
-    logger.info("Saved to a temporary directory (deleted): %s", saved)
+        root = Path(tmp)
+        started = time.perf_counter()
+        reference = build(root / "reference").fit(X_train, Y_train, X_val, Y_val)
+        logger.info("Reference run: %.1fs on %s", time.perf_counter() - started, reference.device)
 
-    epoch = model.history[0]
-    eval_time_s = epoch["epoch_time_s"] - epoch["train_pass_s"]
-    full_epoch_s = epoch["train_pass_s"] * len(train.titles) / SUBSAMPLE_SIZE + eval_time_s
-    worst_case_s = full_epoch_s * full_params["max_epochs"] * len(full_params["seeds"])
-    logger.info("device=%s history=%s", model.device, json.dumps(model.history))
+        original_store = distilbert.CheckpointStore
+        distilbert.CheckpointStore = _crashing_store(INTERRUPT_AFTER_COMMITS)
+        try:
+            build(root / "resumed").fit(X_train, Y_train, X_val, Y_val)
+        except SimulatedCrash:
+            logger.info("Simulated crash after the epoch-1 checkpoint")
+        else:
+            logger.error("The interrupted run was not interrupted")
+            return 1
+        finally:
+            distilbert.CheckpointStore = original_store
+
+        seed_dir = root / "resumed" / "checkpoints" / f"seed-{cfg.seed}"
+        logger.info("Checkpoint files: %s", sorted(p.name for p in seed_dir.iterdir()))
+        resumed = build(root / "resumed").fit(X_train, Y_train, X_val, Y_val, resume=True)
+        logger.info("Checkpoint files after resume: %s", sorted(p.name for p in seed_dir.iterdir()))
+
+    probe = X_val[:64]
+    max_diff = float(np.abs(reference.predict_proba(probe) - resumed.predict_proba(probe)).max())
+    losses = [(e["epoch"], e["train_loss"], e["val_micro_f1"]) for e in resumed.history]
+    logger.info("Resumed history (epoch, train_loss, val_micro_f1): %s", losses)
+    logger.info("Reference history: %s", [(e["epoch"], e["train_loss"]) for e in reference.history])
     logger.info(
-        "Measured on %d titles: %d steps of batch_size %d, epoch %.1fs "
-        "(train pass %.1fs + Val scoring of %d titles %.1fs), fit %.1fs",
-        SUBSAMPLE_SIZE,
-        epoch["steps"],
-        params["batch_size"],
-        epoch["epoch_time_s"],
-        epoch["train_pass_s"],
-        len(val.titles),
-        eval_time_s,
-        fit_time_s,
-    )
-    logger.info(
-        "ESTIMATE (linear extrapolation, not a measurement): full epoch on %d Train titles "
-        "~%.1f min; worst case %d epochs x %d seeds ~%.1f min",
-        len(train.titles),
-        full_epoch_s / 60,
-        full_params["max_epochs"],
-        len(full_params["seeds"]),
-        worst_case_s / 60,
+        "restored_time_s=%.2f, max |score difference| reference vs resumed = %.3g (tolerance %g)",
+        resumed.restored_time_s,
+        max_diff,
+        TOLERANCE,
     )
 
-    if model.device != EXPECTED_DEVICE:
-        logger.error("Training ran on %s, expected %s", model.device, EXPECTED_DEVICE)
+    if len(resumed.history) != N_EPOCHS or max_diff > TOLERANCE:
+        logger.error("Resume check FAILED")
         return 1
+    logger.info("Resume check OK")
     return 0
 
 

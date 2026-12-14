@@ -9,11 +9,13 @@ from __future__ import annotations
 import json
 import logging
 import math
+import random
+import shutil
 import time
 from dataclasses import dataclass
 from numbers import Real
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import numpy as np
 
@@ -21,6 +23,12 @@ from stacktagger.config import set_global_seed
 from stacktagger.device import get_device
 from stacktagger.metrics import apply_thresholds, classification_metrics, optimize_thresholds
 from stacktagger.models.base import load_labels_and_thresholds, save_labels_and_thresholds
+from stacktagger.models.checkpoint import (
+    FORMAT_VERSION,
+    Checkpoint,
+    CheckpointStore,
+    data_fingerprint,
+)
 from stacktagger.models.context import ModelContext
 
 logger = logging.getLogger(__name__)
@@ -29,6 +37,11 @@ HF_DIR = "hf"  # save_pretrained output: weights, config and tokenizer
 PARAMS_FILE = "distilbert.json"
 SEEDS_FILE = "seeds.json"
 HISTORY_FILE = "history.json"
+BEST_WEIGHTS = "best.safetensors"  # checkpoint roles (see models.checkpoint)
+LAST_WEIGHTS = "last.safetensors"
+LAST_STATE = "last_state.pt"
+CHECKPOINT_SEED_DIR = "seed-{seed}"  # one sub-directory per seed under the checkpoints dir
+_FINGERPRINT_EXCLUDED_PARAMS = ("device", "eval_batch_size")  # do not change the training maths
 _CURVES = ("train_loss", "val_micro_f1", "epoch_time_s")  # logged to MLflow per seed and epoch
 
 _INT_PARAMS = (
@@ -102,6 +115,23 @@ class EarlyStopping:
             self._bad_epochs += 1
         return self._bad_epochs < self.patience
 
+    def state_dict(self) -> dict[str, Any]:
+        """JSON-serialisable state (``improved`` is transient and not part of it)."""
+        return {
+            "best_score": self.best_score,
+            "best_epoch": self.best_epoch,
+            "bad_epochs": self._bad_epochs,
+            "epoch": self._epoch,
+        }
+
+    def load_state_dict(self, state: dict[str, Any]) -> None:
+        """Restore the state written by ``state_dict``."""
+        self.best_score = float(state["best_score"])
+        self.best_epoch = int(state["best_epoch"])
+        self._bad_epochs = int(state["bad_epochs"])
+        self._epoch = int(state["epoch"])
+        self.improved = False
+
 
 def aggregate_seeds(results: list[dict[str, Any]]) -> dict[str, Any]:
     """Mean and sample standard deviation (``ddof=1``, 0 for one seed) of ``val_micro_f1``.
@@ -120,6 +150,7 @@ class DistilBertModel:
     """DistilBERT fine-tuned on Train, early-stopped and thresholded on Val, best of N seeds."""
 
     name = "distilbert"
+    supports_resume: ClassVar[bool] = True
 
     def __init__(
         self,
@@ -139,28 +170,68 @@ class DistilBertModel:
         self.best_seed: int | None = None
         self.seed_results: dict[str, Any] = {}
         self.history: list[dict[str, Any]] = []
+        self.restored_time_s = 0.0  # epoch time restored from checkpoints by ``fit(resume=True)``
         self._tokenizer: Any = None
         self._network: Any = None
 
     def fit(
-        self, X_train: list[str], Y_train: np.ndarray, X_val: list[str], Y_val: np.ndarray
+        self,
+        X_train: list[str],
+        Y_train: np.ndarray,
+        X_val: list[str],
+        Y_val: np.ndarray,
+        *,
+        resume: bool = False,
     ) -> DistilBertModel:
-        """Fine-tune once per seed, keep the seed with the best Val micro-F1."""
+        """Fine-tune once per seed, keep the seed with the best Val micro-F1.
+
+        When ``context.checkpoints_dir`` is set, ``last`` and ``best`` checkpoints are written after
+        every epoch under ``<checkpoints_dir>/seed-<n>/``.
+
+        Args:
+            resume: continue from those checkpoints (finished seeds are not retrained). Without
+                it, any existing checkpoint is deleted first.
+
+        Raises:
+            ValueError: no ``ModelContext``, or ``resume`` without a checkpoints directory.
+            CheckpointError: a checkpoint cannot be read, or was written for another
+                configuration or data (``CheckpointMismatchError``); nothing is deleted.
+        """
         if self.context is None:
             raise ValueError(
                 "DistilBertModel.fit requires a ModelContext; build the model with "
                 "registry.create_model or pass context=ModelContext.from_config(cfg)"
             )
+        checkpoints_dir = self.context.checkpoints_dir
+        if resume and checkpoints_dir is None:
+            raise ValueError(
+                "resume=True needs ModelContext.checkpoints_dir (paths.distilbert_checkpoints)"
+            )
         grid = np.asarray(self.context.threshold_grid)
         default = self.context.default_threshold
+        data_hash = None
+        if checkpoints_dir is not None:
+            data_hash = data_fingerprint(X_train, Y_train, X_val, Y_val)
+            if not resume and checkpoints_dir.exists():
+                logger.warning("Deleting previous checkpoints in %s (no --resume)", checkpoints_dir)
+                shutil.rmtree(checkpoints_dir)
         self.device = get_device(self.params["device"])
         logger.info("Fine-tuning %s on %s", self.params["pretrained"], self.device)
 
         self.history = []
+        self.restored_time_s = 0.0
         results: list[dict[str, Any]] = []
         best: _SeedRun | None = None
         for seed in self.params["seeds"]:
-            run = self._train_seed(seed, X_train, Y_train, X_val, Y_val, grid, default)
+            store = None
+            if checkpoints_dir is not None and data_hash is not None:
+                store = CheckpointStore(
+                    checkpoints_dir / CHECKPOINT_SEED_DIR.format(seed=seed),
+                    self._fingerprint(seed, data_hash),
+                )
+            run = self._train_seed(
+                seed, X_train, Y_train, X_val, Y_val, grid, default, store, resume
+            )
             results.append(
                 {"seed": seed, "best_epoch": run.best_epoch, "val_micro_f1": run.val_micro_f1}
             )
@@ -182,6 +253,18 @@ class DistilBertModel:
         )
         return self
 
+    def _fingerprint(self, seed: int, data_hash: str) -> dict[str, Any]:
+        """What a checkpoint must match to be resumed: seed, labels, maths-relevant params, data."""
+        params = {k: v for k, v in self.params.items() if k not in _FINGERPRINT_EXCLUDED_PARAMS}
+        return {
+            "format_version": FORMAT_VERSION,
+            "model": self.name,
+            "seed": seed,
+            "labels": self.labels,
+            "params": params,
+            "data": data_hash,
+        }
+
     def _train_seed(
         self,
         seed: int,
@@ -191,6 +274,8 @@ class DistilBertModel:
         Y_val: np.ndarray,
         grid: np.ndarray,
         default: float,
+        store: CheckpointStore | None = None,
+        resume: bool = False,
     ) -> _SeedRun:
         """Fine-tune one backbone with early stopping on Val micro-F1; best weights kept."""
         import torch
@@ -200,7 +285,14 @@ class DistilBertModel:
         set_global_seed(seed)
         if self.device == "mps":
             torch.mps.manual_seed(seed)
+        checkpoint = store.load() if store is not None and resume else None
+        if store is not None and resume and checkpoint is None:
+            logger.warning(
+                "seed %d: no checkpoint in %s, training from scratch", seed, store.directory
+            )
         tokenizer, network = _load_backbone(p["pretrained"], len(self.labels))
+        if checkpoint is not None and checkpoint.finished:
+            return self._restore_finished_seed(seed, checkpoint, tokenizer, network)
         network.to(self.device)
 
         Y_train_t = torch.as_tensor(np.asarray(Y_train), dtype=torch.float32)
@@ -217,8 +309,16 @@ class DistilBertModel:
         stopper = EarlyStopping(p["early_stopping_patience"])
         best_state: dict[str, Any] = {}
         best_thresholds = np.full(len(self.labels), default)
+        seed_history: list[dict[str, Any]] = []
+        start_epoch = 1
+        if checkpoint is not None:
+            state = self._restore_partial_seed(
+                seed, checkpoint, network, optimizer, scheduler, generator, stopper
+            )
+            seed_history, best_state, best_thresholds = state
+            start_epoch = checkpoint.epoch + 1
 
-        for epoch in range(1, p["max_epochs"] + 1):
+        for epoch in range(start_epoch, p["max_epochs"] + 1):
             started = time.perf_counter()
             network.train()
             losses = []
@@ -248,6 +348,7 @@ class DistilBertModel:
                 "steps": len(losses),
             }
             self.history.append(entry)
+            seed_history.append(entry)
             _log_epoch(entry)
             logger.info("seed %d epoch %d: %s", seed, epoch, entry)
 
@@ -257,7 +358,13 @@ class DistilBertModel:
                     k: v.detach().to("cpu").clone() for k, v in network.state_dict().items()
                 }
                 best_thresholds = thresholds
-            if not keep_going:
+            finished = not keep_going or epoch == p["max_epochs"]
+            if store is not None and (best_state or not finished):
+                self._commit_epoch(
+                    store, epoch, finished, stopper, network, optimizer, scheduler, generator,
+                    best_state, best_thresholds, seed_history,
+                )  # fmt: skip
+            if finished:
                 break
 
         if not best_state:
@@ -275,6 +382,107 @@ class DistilBertModel:
             tokenizer=tokenizer,
             network=network.to("cpu"),
         )
+
+    def _commit_epoch(
+        self,
+        store: CheckpointStore,
+        epoch: int,
+        finished: bool,
+        stopper: EarlyStopping,
+        network: Any,
+        optimizer: Any,
+        scheduler: Any,
+        generator: Any,
+        best_state: dict[str, Any],
+        best_thresholds: np.ndarray,
+        seed_history: list[dict[str, Any]],
+    ) -> None:
+        """Write the ``last`` and ``best`` checkpoints of ``epoch`` (no ``last`` once finished)."""
+        writers: dict[str, Any] = {}
+        keep: list[str] = []
+        if stopper.improved:
+            writers[BEST_WEIGHTS] = lambda path: _save_weights(best_state, path)
+        elif best_state:
+            keep.append(BEST_WEIGHTS)
+        if not finished:
+            last = _cpu_state(network)
+            writers[LAST_WEIGHTS] = lambda path: _save_weights(last, path)
+            writers[LAST_STATE] = lambda path: _save_train_state(
+                path, optimizer, scheduler, generator, self.device
+            )
+        store.commit(
+            epoch,
+            finished=finished,
+            meta={
+                "history": seed_history,
+                "stopper": stopper.state_dict(),
+                "best_thresholds": best_thresholds.tolist(),
+                "rng": _capture_rng(),
+            },
+            writers=writers,
+            keep=keep,
+        )
+
+    def _restore_finished_seed(
+        self, seed: int, checkpoint: Checkpoint, tokenizer: Any, network: Any
+    ) -> _SeedRun:
+        """Rebuild a finished seed from its ``best`` weights, without training."""
+        meta = checkpoint.meta
+        network.load_state_dict(_load_weights(checkpoint.files[BEST_WEIGHTS]))
+        self._replay_history(meta["history"])
+        stopper = EarlyStopping(self.params["early_stopping_patience"])
+        stopper.load_state_dict(meta["stopper"])
+        logger.info("seed %d: finished checkpoint restored, not retrained", seed)
+        return _SeedRun(
+            seed=seed,
+            best_epoch=stopper.best_epoch,
+            val_micro_f1=stopper.best_score,
+            thresholds=np.asarray(meta["best_thresholds"], dtype=float),
+            tokenizer=tokenizer,
+            network=network.to("cpu"),
+        )
+
+    def _restore_partial_seed(
+        self,
+        seed: int,
+        checkpoint: Checkpoint,
+        network: Any,
+        optimizer: Any,
+        scheduler: Any,
+        generator: Any,
+        stopper: EarlyStopping,
+    ) -> tuple[list[dict[str, Any]], dict[str, Any], np.ndarray]:
+        """Restore ``last`` (weights, optimiser, scheduler, RNG) and ``best`` after an interruption.
+
+        Returns the seed history, the best weights (empty if none yet) and the best thresholds.
+        """
+        import torch
+
+        meta = checkpoint.meta
+        network.load_state_dict(_load_weights(checkpoint.files[LAST_WEIGHTS]))
+        state = torch.load(checkpoint.files[LAST_STATE], map_location="cpu", weights_only=True)
+        optimizer.load_state_dict(state["optimizer"])
+        scheduler.load_state_dict(state["scheduler"])
+        generator.set_state(state["generator"])
+        torch.set_rng_state(state["torch_rng"])
+        _restore_device_rng(state, self.device)
+        _restore_rng(meta["rng"])
+        stopper.load_state_dict(meta["stopper"])
+        self._replay_history(meta["history"])
+        best_state = _load_weights(checkpoint.files[BEST_WEIGHTS]) if stopper.best_epoch else {}
+        logger.info("seed %d: resuming after epoch %d", seed, checkpoint.epoch)
+        return (
+            list(meta["history"]),
+            best_state,
+            np.asarray(meta["best_thresholds"], dtype=float),
+        )
+
+    def _replay_history(self, entries: list[dict[str, Any]]) -> None:
+        """Re-add restored epochs to ``history`` and to the MLflow curves of the new run."""
+        for entry in entries:
+            self.history.append(entry)
+            self.restored_time_s += float(entry["epoch_time_s"])
+            _log_epoch(entry)
 
     def _pos_weight(self, Y_train: np.ndarray) -> Any:
         """``n_neg / n_pos`` per tag (1 for a tag without positive) or ``None`` if disabled."""
@@ -381,6 +589,68 @@ def _load_backbone(pretrained: str, n_labels: int) -> tuple[Any, Any]:
         pretrained, num_labels=n_labels, problem_type="multi_label_classification"
     )
     return tokenizer, network
+
+
+def _cpu_state(network: Any) -> dict[str, Any]:
+    """Detached CPU copy of the weights (no shared storage, as safetensors requires)."""
+    return {k: v.detach().to("cpu").contiguous().clone() for k, v in network.state_dict().items()}
+
+
+def _save_weights(state: dict[str, Any], path: Path) -> None:
+    from safetensors.torch import save_file
+
+    save_file(state, str(path), metadata={"format": "pt"})
+
+
+def _load_weights(path: Path) -> dict[str, Any]:
+    from safetensors.torch import load_file
+
+    return load_file(str(path))
+
+
+def _save_train_state(
+    path: Path, optimizer: Any, scheduler: Any, generator: Any, device: str
+) -> None:
+    """Optimiser, scheduler and torch RNG states; read back with ``weights_only=True``."""
+    import torch
+
+    state: dict[str, Any] = {
+        "optimizer": optimizer.state_dict(),
+        "scheduler": scheduler.state_dict(),
+        "generator": generator.get_state(),
+        "torch_rng": torch.get_rng_state(),
+    }
+    if device == "mps":
+        state["mps_rng"] = torch.mps.get_rng_state()
+    elif device.startswith("cuda"):
+        state["cuda_rng"] = torch.cuda.get_rng_state_all()
+    torch.save(state, path)
+
+
+def _restore_device_rng(state: dict[str, Any], device: str) -> None:
+    import torch
+
+    if device == "mps" and "mps_rng" in state:
+        torch.mps.set_rng_state(state["mps_rng"])
+    elif device.startswith("cuda") and "cuda_rng" in state:
+        torch.cuda.set_rng_state_all(state["cuda_rng"])
+
+
+def _capture_rng() -> dict[str, Any]:
+    """Python and NumPy global RNG states as JSON-serialisable lists."""
+    version, internal, gauss = random.getstate()
+    name, keys, pos, has_gauss, cached = np.random.get_state()
+    return {
+        "python": [version, list(internal), gauss],
+        "numpy": [name, keys.tolist(), int(pos), int(has_gauss), float(cached)],
+    }
+
+
+def _restore_rng(state: dict[str, Any]) -> None:
+    version, internal, gauss = state["python"]
+    random.setstate((version, tuple(internal), gauss))
+    name, keys, pos, has_gauss, cached = state["numpy"]
+    np.random.set_state((name, np.asarray(keys, dtype=np.uint32), pos, has_gauss, cached))
 
 
 def _log_epoch(entry: dict[str, Any]) -> None:

@@ -26,6 +26,7 @@ from stacktagger.api import logging as api_logging
 from stacktagger.api import main as api_main
 from stacktagger.api.dependencies import TaggingService
 from stacktagger.api.main import create_app
+from stacktagger.api.uploads import UploadLimits
 from stacktagger.search.similarity import SimilarityIndex
 from tests.fixtures.fake_encoder import FakeEncoder
 from tests.fixtures.fake_models import ConstantModel, KeywordModel
@@ -73,6 +74,7 @@ def _service(tmp_path: Path, *, minilm: bool = True, distilbert: bool = True, in
         models_dir=tmp_path / "models",
         metrics_dir=tmp_path / "reports" / "metrics",
         default_k=2,
+        limits=UploadLimits(max_bytes=2_000_000, max_titles=1000),
     )
 
 

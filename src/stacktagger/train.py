@@ -15,10 +15,12 @@ from typing import Any
 from stacktagger.config import Config, load_config, set_global_seed, setup_logging
 from stacktagger.data.load import load_split
 from stacktagger.metrics import apply_thresholds, classification_metrics, ranking_metrics
+from stacktagger.models.checkpoint import CheckpointError
 from stacktagger.models.registry import (
     ModelUnavailableError,
     UnknownModelError,
     create_model,
+    get_model_class,
 )
 from stacktagger.tracking import log_metrics, log_params, log_split_metrics, mlflow_run
 
@@ -27,8 +29,12 @@ logger = logging.getLogger(__name__)
 TRAIN_META_FILE = "train_meta.json"
 
 
-def train_model(name: str, cfg: Config) -> dict[str, Any]:
+def train_model(name: str, cfg: Config, *, resume: bool = False) -> dict[str, Any]:
     """Fit model ``name`` on Train (tuning on Val), save it and write ``train_meta.json``.
+
+    Args:
+        resume: continue from the model's checkpoints. Only passed to ``fit`` when requested, so
+            models without checkpoints keep the plain ``TagModel.fit`` signature.
 
     Returns the metadata dictionary that was written.
     """
@@ -38,8 +44,12 @@ def train_model(name: str, cfg: Config) -> dict[str, Any]:
 
     with mlflow_run(cfg, f"train-{name}", tags={"model": name, "stage": "train"}) as run:
         started = time.perf_counter()
-        model.fit(train.titles, train.Y, val.titles, val.Y)
+        if resume:
+            model.fit(train.titles, train.Y, val.titles, val.Y, resume=True)  # type: ignore[call-arg]
+        else:
+            model.fit(train.titles, train.Y, val.titles, val.Y)
         train_time_s = time.perf_counter() - started
+        restored_time_s = float(getattr(model, "restored_time_s", 0.0)) if resume else 0.0
 
         scores = model.predict_proba(val.titles)
         val_metrics = {
@@ -55,6 +65,8 @@ def train_model(name: str, cfg: Config) -> dict[str, Any]:
             "model": name,
             "trained_at": datetime.now(UTC).isoformat(timespec="seconds"),
             "train_time_s": train_time_s,
+            "resumed": restored_time_s > 0,
+            "train_time_restored_s": restored_time_s if restored_time_s > 0 else None,
             "train_device": getattr(model, "device", "cpu"),
             "seed": cfg.seed,
             "params": cfg.models[name],
@@ -82,17 +94,38 @@ def main(argv: list[str] | None = None) -> int:
     """CLI entry point; returns a non-zero exit code if a model cannot be trained."""
     parser = argparse.ArgumentParser(description="Train one or several registered models.")
     parser.add_argument("--model", action="append", required=True, help="registry name")
+    parser.add_argument(
+        "--resume",
+        action="store_true",
+        help="resume from the model's checkpoints (models that support it only)",
+    )
     args = parser.parse_args(argv)
+    if args.resume:
+        _require_resume_support(parser, args.model)
 
     setup_logging()
     cfg = load_config()
     for name in args.model:
         try:
-            train_model(name, cfg)
+            train_model(name, cfg, resume=args.resume)
         except (UnknownModelError, ModelUnavailableError) as exc:
             logger.error("Cannot train %s: %s", name, exc)
             return 1
+        except CheckpointError as exc:
+            logger.error("Cannot resume %s: %s", name, exc)
+            return 1
     return 0
+
+
+def _require_resume_support(parser: argparse.ArgumentParser, names: list[str]) -> None:
+    """Exit with code 2 if a requested model cannot resume (unknown names are reported later)."""
+    for name in names:
+        try:
+            model_class = get_model_class(name)
+        except (UnknownModelError, ModelUnavailableError):
+            continue
+        if not getattr(model_class, "supports_resume", False):
+            parser.error(f"--resume is not supported by model {name!r} (no checkpoints)")
 
 
 if __name__ == "__main__":

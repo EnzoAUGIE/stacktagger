@@ -12,6 +12,7 @@ htmlcov/
 # Données / artefacts régénérables
 /data/processed/
 /models/
+/models/distilbert/checkpoints/
 /mlruns/
 /mlartifacts/
 *.onnx
@@ -36,3 +37,4 @@ REVIEW.md
 mlflow.db
 .env.*
 !.env.example
+/build/

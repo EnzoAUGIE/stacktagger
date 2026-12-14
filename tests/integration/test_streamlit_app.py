@@ -61,7 +61,7 @@ def _suggest(at: AppTest, title: str = EXAMPLE) -> AppTest:
     return at.button(key="suggest").click().run()
 
 
-def test_healthy_api_with_reports_renders_three_tabs_and_the_status(monkeypatch, reports):
+def test_healthy_api_with_reports_renders_four_tabs_and_the_status(monkeypatch, reports):
     at = _app(monkeypatch, FakeSession.healthy(), reports)
 
     assert not at.exception
@@ -69,6 +69,7 @@ def test_healthy_api_with_reports_renders_three_tabs_and_the_status(monkeypatch,
         "Suggérer des tags",
         "Questions similaires",
         "Comparaison des modèles",
+        "Prédiction par fichier",
     ]
     assert "ok" in _texts(at.sidebar.success)
     assert "minilm_linear, tfidf_linear, distilbert, naive" in _texts(at.sidebar.markdown)
@@ -206,3 +207,135 @@ def test_short_title_shows_the_length_rule(monkeypatch, reports):
 
     assert not at.exception
     assert "titre de 3 à 300 caractères" in _texts(at.error)
+
+
+# --- "Prédiction par fichier" tab (T23) ----------------------------------------------------
+
+
+class FakeUpload:
+    """What ``st.file_uploader`` returns: ``name`` and ``getvalue()``."""
+
+    def __init__(self, name: str, content: bytes) -> None:
+        self.name = name
+        self._content = content
+
+    def getvalue(self) -> bytes:
+        return self._content
+
+
+def _with_upload(monkeypatch, upload: FakeUpload | None) -> None:
+    """AppTest cannot drive ``file_uploader``: the script resolves ``st.file_uploader`` at call."""
+    import streamlit as st
+
+    monkeypatch.setattr(st, "file_uploader", lambda *args, **kwargs: upload)
+
+
+def _downloads(at: AppTest) -> dict[str, object]:
+    return {b.proto.label: b for b in at.get("download_button")}
+
+
+def _predict_file(at: AppTest) -> AppTest:
+    return at.button(key="predict_file").click().run()
+
+
+def test_file_tab_shows_the_table_the_caption_and_both_download_buttons(monkeypatch, reports):
+    session = FakeSession.healthy()
+    _with_upload(monkeypatch, FakeUpload("titles.csv", b"title\nParsing JSON\n"))
+    at = _app(monkeypatch, session, reports)
+    assert "Télécharger un exemple" in _downloads(at)
+    assert "Télécharger les résultats (CSV)" not in _downloads(at)  # nothing predicted yet
+
+    at = _predict_file(at)
+
+    assert not at.exception
+    [call] = [c for c in session.calls if c.url.endswith("/predict/file")]
+    assert call.files["file"][:2] == ("titles.csv", b"title\nParsing JSON\n")
+    assert call.data == {"top_k": "5", "model": "minilm_linear"}  # the recommended one first
+    table = at.dataframe[-1].value
+    assert list(table.columns) == ["Titre", "Prédiction", "Suggestion"]
+    assert table["Titre"].tolist() == ["Parsing JSON with python requests", "Read a JSON file"]
+    assert table["Prédiction"].tolist() == ["python", "json, python"]
+    assert table["Suggestion"][0] == "python (0.91), json (0.12)"
+    assert "minilm_linear" in _texts(at.caption) and "2 titres" in _texts(at.caption)
+    assert "Télécharger les résultats (CSV)" in _downloads(at)
+
+
+def test_file_tab_model_selectbox_lists_the_loaded_models_recommended_first(monkeypatch, reports):
+    _with_upload(monkeypatch, None)
+    at = _app(monkeypatch, FakeSession.healthy(), reports)
+    box = at.selectbox(key="file_model")
+    assert list(box.options)[0] == "minilm_linear"
+    assert set(box.options) == {"minilm_linear", "tfidf_linear", "distilbert", "naive"}
+
+
+def test_file_tab_without_a_file_asks_for_one(monkeypatch, reports):
+    _with_upload(monkeypatch, None)
+    session = FakeSession.healthy()
+    at = _predict_file(_app(monkeypatch, session, reports))
+    assert not at.exception
+    assert "Choisissez d'abord un fichier" in _texts(at.warning)
+    assert not [c for c in session.calls if c.url.endswith("/predict/file")]
+
+
+@pytest.mark.parametrize(
+    ("status", "detail"),
+    [
+        (413, "Fichier trop volumineux : 2000000 octets au maximum."),
+        (415, "Format de fichier non pris en charge : extensions acceptées .csv et .txt."),
+        (422, "Titres invalides (entre 3 et 300 caractères) aux lignes : 2."),
+    ],
+)
+def test_file_tab_shows_the_message_written_by_the_api(monkeypatch, reports, status, detail):
+    session = FakeSession.healthy()
+    session.routes[("POST", "/predict/file")] = FakeResponse(status, {"detail": detail})
+    _with_upload(monkeypatch, FakeUpload("titles.txt", b"x"))
+
+    at = _predict_file(_app(monkeypatch, session, reports))
+
+    assert not at.exception
+    assert detail in _texts(at.error)
+    assert "Télécharger les résultats (CSV)" not in _downloads(at)
+
+
+def test_file_tab_other_api_errors_use_the_generic_message(monkeypatch, reports):
+    session = FakeSession.healthy()
+    session.routes[("POST", "/predict/file")] = FakeResponse(503, {"detail": "modèle indisponible"})
+    _with_upload(monkeypatch, FakeUpload("titles.txt", b"x"))
+    at = _predict_file(_app(monkeypatch, session, reports))
+    assert "modèle indisponible" in _texts(at.error)
+
+
+def test_file_tab_with_an_unreachable_api_shows_an_error_without_exception(monkeypatch, reports):
+    session = FakeSession.failing(requests.ConnectionError("refused"))
+    _with_upload(monkeypatch, FakeUpload("titles.txt", b"x"))
+
+    at = _app(monkeypatch, session, reports)
+    assert not at.exception
+    # health unknown: the only choice is the API default (sent as no model at all)
+    assert list(at.selectbox(key="file_model").options) == ["modèle par défaut de l'API"]
+    assert at.selectbox(key="file_model").value is None
+
+    at = _predict_file(at)
+
+    assert not at.exception
+    assert "API injoignable" in _texts(at.main.error)
+
+
+def test_file_tab_keeps_the_result_when_the_page_reruns(monkeypatch, reports):
+    _with_upload(monkeypatch, FakeUpload("titles.txt", b"Parsing JSON"))
+    at = _predict_file(_app(monkeypatch, FakeSession.healthy(), reports)).run()  # e.g. a download
+    assert len(at.dataframe[-1].value) == 2
+
+
+def test_unreachable_api_offers_a_retry_that_calls_health_again(monkeypatch, reports):
+    session = FakeSession.failing(requests.ConnectionError("refused"))
+    at = _app(monkeypatch, session, reports)
+
+    assert "en veille" in _texts(at.sidebar.info)
+    retry = at.sidebar.button(key="retry-api")
+    calls_before = len(session.calls)
+
+    at = retry.click().run()
+
+    assert not at.exception
+    assert len(session.calls) > calls_before  # /health was asked again

@@ -154,6 +154,10 @@ _Éviter_ : précision de recherche
 L'état du service quand un modèle attendu est absent : le service démarre quand même avec les modèles disponibles et signale l'absence.
 _Éviter_ : panne partielle, fallback
 
+**Lot de titres** :
+Ensemble de 1 à `max_batch_titles` **Titres** soumis en une fois, par JSON ou par fichier ; chaque **Titre** reçoit sa **Suggestion**.
+_Éviter_ : batch (en prose), fichier (le fichier n'est qu'un transport)
+
 ## Relations
 
 - Une **Question** a un **Titre** et de 1 à 5 **Tags**, ordonnés par **Position du tag**.

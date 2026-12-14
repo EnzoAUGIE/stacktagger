@@ -133,6 +133,75 @@ L'image de la démo n'a pas besoin de torch du tout : elle n'appelle que l'API.
 
 Le job `docker` de `.github/workflows/ci.yml` construit les deux images avec buildx (sans push, cache GHA par image), vérifie torch CPU, l'utilisateur non root et l'absence de torch dans l'image app, démarre l'API **sans modèles** avec `--init`, attend l'état `healthy`, vérifie que `/health` répond 200 avec `status: "degraded"`, puis l'arrête (`docker stop` : code 0 ou 143, arrêt de l'application journalisé, logs 100 % JSON).
 
+## Hugging Face Spaces (T24)
+
+Deux Spaces Docker publics : `EnzoAUGIE/stacktagger-api` (API FastAPI) et `EnzoAUGIE/stacktagger` (démo Streamlit). Les modèles vivent dans un troisième dépôt, `EnzoAUGIE/stacktagger-models` (type « model »). **Ni la CI ni un agent ne publient** : les commandes ci-dessous sont lancées à la main par le propriétaire du compte.
+
+### Architecture
+
+| Élément | Contenu | Image |
+|---|---|---|
+| `EnzoAUGIE/stacktagger-models` | `minilm_linear`, `tfidf_linear`, `naive`, `similarity_index`, `README.md` (model card) ; DistilBERT seulement avec `--with-distilbert` ; jamais de checkpoints | aucune |
+| `EnzoAUGIE/stacktagger-api` (`deploy/hf_space_api/`) | API, torch CPU, uid 1000, port 7860 ; télécharge les modèles au démarrage (`stacktagger.api.space`) | sans modèles |
+| `EnzoAUGIE/stacktagger` (`deploy/hf_space_ui/`) | Streamlit sans torch, uid 1000, port 7860 ; appelle l'API via `API_URL` | légère |
+
+### Prérequis
+
+- un compte Hugging Face et une connexion faite par vous (`hf auth login`) ou un jeton d'écriture dans **votre** environnement (`HF_TOKEN`). Le code du dépôt ne lit jamais ce jeton : c'est `huggingface_hub` qui le trouve ;
+- `make setup` (l'extra `dl` installe `huggingface_hub`) ;
+- les modèles entraînés dans `models/` (`make train-baseline`, `make index`).
+
+### Commandes
+
+```bash
+# 1. Modèles : essai à blanc (liste les fichiers, rien n'est envoyé), puis publication
+uv run python scripts/publish_models_hf.py
+uv run python scripts/publish_models_hf.py --push            # ajouter --with-distilbert (modèle plus lourd, désactivé par défaut) si voulu
+
+# 2. Spaces : construire les contextes (sans réseau), essai à blanc, puis déploiement
+bash scripts/deploy_hf_spaces.sh stage build/hf_spaces
+bash scripts/deploy_hf_spaces.sh dry-run
+bash scripts/deploy_hf_spaces.sh push                         # crée les 2 Spaces s'ils n'existent pas, puis upload_folder
+```
+
+URLs après déploiement (le build des images prend quelques minutes sur les Spaces) :
+
+- démo : <https://huggingface.co/spaces/EnzoAUGIE/stacktagger> ;
+- API : <https://huggingface.co/spaces/EnzoAUGIE/stacktagger-api>, service sur <https://enzoaugie-stacktagger-api.hf.space> (`/health`, `/docs`).
+
+### Variables
+
+| Variable | Où | Rôle |
+|---|---|---|
+| `STACKTAGGER_MODELS_REPO` | Space API (défaut dans le Dockerfile : `EnzoAUGIE/stacktagger-models`) | dépôt des modèles. **Vide : le téléchargement est sauté** (mode local, `models/` monté) |
+| `STACKTAGGER_MODELS_REVISION` | Space API | révision du dépôt (SHA de commit conseillé ; défaut `main`, avec avertissement) |
+| `API_URL` | Space démo (défaut : `https://enzoaugie-stacktagger-api.hf.space`) | URL de l'API |
+| `HF_TOKEN` | secret de Space, **seulement** si le dépôt de modèles est privé | lu par `huggingface_hub`, jamais par le code |
+
+Ces variables sont du réglage de déploiement, comme `API_URL` : exception assumée à la règle « tout passe par `config.yaml` ». Le mode local est inchangé : `docker-compose.yml` monte `models/` et garde `HF_HUB_OFFLINE=1`.
+
+### Comportement
+
+- **CORS** : `deploy/hf_space_api/serving.yaml` limite les origines à `https://enzoaugie-stacktagger.hf.space`. La démo appelle l'API côté serveur, donc sans CORS ; l'option sert aux clients navigateur. Par défaut (`configs/serving.yaml`), `cors_origins: []` n'ajoute aucun en-tête.
+- **Mode dégradé** : si le téléchargement échoue ou si un modèle manque, l'API démarre quand même et `/health` renvoie `degraded`. La démo affiche alors l'état de l'API.
+- **Mise en veille** : un Space gratuit s'endort après une période d'inactivité (de l'ordre de 48 h chez Hugging Face, valeur à vérifier sur la page du Space). Le réveil et le téléchargement des modèles prennent une à deux minutes ; la démo affiche un message et un bouton « Réessayer » tant que l'API ne répond pas.
+- **Limites du CPU gratuit** : 2 vCPU et 16 Go de RAM environ, pas de GPU, donc pas de DistilBERT par défaut ; les démarrages à froid sont lents, et le disque n'est pas persistant (les modèles sont retéléchargés à chaque démarrage). Ces valeurs sont celles annoncées par Hugging Face, à confirmer sur leur page.
+
+### Test local des images
+
+```bash
+bash scripts/deploy_hf_spaces.sh stage build/hf_spaces
+docker build -t stacktagger-space-api:local build/hf_spaces/api
+docker run -d --init --name space-api -p 7860:7860 -e STACKTAGGER_MODELS_REPO= \
+  -v "$PWD/models:/app/models:ro" stacktagger-space-api:local     # sans -v : mode dégradé
+docker build -t stacktagger-space-ui:local build/hf_spaces/ui
+docker run -d --init --name space-ui -p 7861:7860 -e API_URL=http://host.docker.internal:7860 stacktagger-space-ui:local
+curl -fsS localhost:7860/health && curl -fsS localhost:7861/_stcore/health
+docker rm -f space-api space-ui
+```
+
+La CI construit les mêmes contextes et images (sans push) et vérifie le mode dégradé sur le port 7860.
+
 ## Dépannage
 
 | Symptôme | Cause | Solution |

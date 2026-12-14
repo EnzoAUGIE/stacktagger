@@ -17,6 +17,8 @@ EXTRA_FIELDS = (
     "latency_ms",
     "tags",
     "title",
+    "n_titles",
+    "source",
 )
 UVICORN_LOGGERS = ("uvicorn", "uvicorn.error")
 UVICORN_ACCESS_LOGGER = "uvicorn.access"

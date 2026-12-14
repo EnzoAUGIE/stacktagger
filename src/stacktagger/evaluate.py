@@ -25,6 +25,7 @@ from stacktagger.metrics import (
     ranking_metrics,
 )
 from stacktagger.models.base import TagModel, check_labels_aligned
+from stacktagger.models.checkpoint import dir_size_mb
 from stacktagger.models.registry import (
     ModelUnavailableError,
     UnknownModelError,
@@ -76,10 +77,6 @@ def _latency(model: TagModel, titles: list[str], cfg: Config) -> dict[str, dict[
     }
 
 
-def _dir_size_mb(path: Path) -> float:
-    return sum(f.stat().st_size for f in path.rglob("*") if f.is_file()) / 1_000_000
-
-
 def evaluate_model(
     model: TagModel,
     data: SplitData,
@@ -116,7 +113,7 @@ def evaluate_model(
         "ops": {
             "latency_ms": _latency(model, data.titles, cfg),
             "latency_device": getattr(model, "device", "cpu"),
-            "model_size_mb": _dir_size_mb(model_dir),
+            "model_size_mb": dir_size_mb(model_dir, exclude=cfg.paths.distilbert_checkpoints),
             "train_time_s": meta.get("train_time_s"),
             "train_device": meta.get("train_device"),
         },

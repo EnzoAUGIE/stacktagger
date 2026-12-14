@@ -58,6 +58,7 @@ paths:
   serving: configs/serving.yaml                  # modèles servis par l'API (T10)
   error_analysis: reports/error_analysis.json    # enseignements chiffrés du notebook 02 (T16)
   distilbert_experiments: reports/distilbert_experiments.json  # configs DistilBERT de l'issue #8 (T15)
+  distilbert_checkpoints: models/distilbert/checkpoints        # checkpoints last/best, seed-<n>/ (T21, gitignoré)
 
 labels:
   top_k: 30
@@ -197,6 +198,7 @@ class ModelContext:
     default_threshold: float  # thresholds.default
     dataset_path: Path  # paths.dataset
     embeddings_path: Path  # paths.embeddings (cache MiniLM)
+    checkpoints_dir: Path | None = None  # paths.distilbert_checkpoints (None : pas de checkpoint)
 
     @classmethod
     def from_config(cls, cfg: Config) -> ModelContext: ...
@@ -241,6 +243,16 @@ Fonctions associées dans `base.py` :
 - `predict_tags(model, texts) -> np.ndarray` (0/1, règle `score >= seuil`). Il n'y a **pas de repli « au moins un tag »** (ADR 0004).
 - `save_labels_and_thresholds(path, labels, thresholds)` et `load_labels_and_thresholds(path)`, qui lisent et écrivent `labels_thresholds.json`. Tous les modèles s'en servent, ce qui garantit un format identique et un contrôle de cohérence (même longueur, mêmes labels que `labels.json`).
 
+### Checkpoints et reprise (`stacktagger.models.checkpoint`, T21)
+
+Un modèle peut déclarer `supports_resume = True` et accepter `fit(..., *, resume=False)` : seul `DistilBertModel` le fait. `train.py` ne passe `resume=True` que sur demande (`--resume`), le Protocole `TagModel` ne change donc pas.
+
+- **Emplacement** : `paths.distilbert_checkpoints` (`models/distilbert/checkpoints/`, gitignoré), un sous-dossier `seed-<n>/` par seed. Ce dossier est **exclu** de `ops.model_size_mb` (`evaluate`) et de `size_mb` (`/models`) : la taille d'un modèle est celle du modèle livré. Le format de `save`/`load` de `models/distilbert/` est inchangé.
+- **Contenu** : `last` (poids safetensors, optimiseur, scheduler, états RNG relus avec `torch.load(weights_only=True)`) et `best` (meilleurs poids sur Val), écrits à la fin de chaque epoch. Une seed terminée ne garde que `best`.
+- **Atomicité** : fichiers versionnés par epoch (`e0007.last.safetensors`), puis `checkpoint.json` réécrit en dernier (fichier `.tmp`, `fsync`, `os.replace`) : c'est le point de validation. Un arrêt brutal laisse le checkpoint précédent chargeable ; les fichiers non référencés sont supprimés au commit suivant.
+- **Empreinte** : seed, labels, hyperparamètres (hors `device` et `eval_batch_size`) et hash des données Train/Val. Si elle diffère, `CheckpointMismatchError` explique les clés qui changent et **rien n'est supprimé**.
+- **Reprise** : `python -m stacktagger.train --model distilbert --resume` (`make train-bert-resume`). Les seeds terminées ne sont pas réentraînées. Sur CPU, la reprise est identique bit à bit à un entraînement sans interruption (testé) ; sur MPS ou CUDA elle est équivalente. Sans `--resume`, les checkpoints existants sont supprimés (avertissement). `--resume` sans checkpoint entraîne depuis zéro (avertissement). `--resume` sur un modèle sans checkpoints est refusé (code 2).
+
 ## 5. Registre (`stacktagger.models.registry`)
 
 ```python
@@ -273,7 +285,7 @@ Les lots B et C ne font que **créer** `models/<leur_modèle>.py` à l'emplaceme
 ## 7. Dossier d'un modèle entraîné (`models/<name>/`, gitignoré)
 
 - Fichiers propres au modèle, écrits par `save`, dont `labels_thresholds.json`.
-- `train_meta.json`, écrit par `train.py` : `{"model", "trained_at" (ISO 8601 UTC), "train_time_s", "train_device", "seed", "params", "n_train", "n_val", "val": {"classification": …, "ranking": …}, "mlflow_run_id"}`.
+- `train_meta.json`, écrit par `train.py` : `{"model", "trained_at" (ISO 8601 UTC), "train_time_s", "train_device", "seed", "params", "n_train", "n_val", "val": {"classification": …, "ranking": …}, "mlflow_run_id", "resumed" (bool), "train_time_restored_s" (temps des epochs restaurés d'un checkpoint, `null` sans reprise)}`. `train_time_s` reste la durée mesurée de la session.
 
 ## 8. Métriques (`stacktagger.metrics`, fonctions pures en NumPy)
 
@@ -408,6 +420,8 @@ similarity: true
 host: 0.0.0.0
 port: 8000
 log_level: INFO
+max_upload_bytes: 2000000                                   # 2 Mo (octets décimaux), /predict/file
+max_batch_titles: 1000                                      # Titres par lot, /predict/batch et /predict/file
 ```
 
 `make serve` (`python -m stacktagger.api.main`) lance uvicorn sur `host:port`. Au démarrage, `TaggingService.from_config` charge chaque modèle de `serving.yaml` par `registry.load_model`. Un modèle qui ne se charge pas (non entraîné, extra `dl` absent, artefact corrompu) passe en **Mode dégradé** : le service démarre avec les autres et la raison apparaît dans `/health`. Côté client (`/health`, `detail` des 404/503), cette raison est courte et stable (`artefact introuvable`, `dépendance manquante (extra dl)`, `échec du chargement` ; pour `/similar` : `minilm_linear non chargé`, `index de similarité introuvable`, `index de similarité indisponible`, `index construit avec un autre encodeur`) : jamais de message d'exception ni de chemin. L'erreur complète (type, message, chemins) part dans les logs (WARNING). L'index de similarité est chargé avec l'encodeur du `minilm_linear` chargé. Toujours au démarrage (lifespan, `TaggingService.warm_up`), cet encodeur MiniLM est chargé par un premier encodage, pour que la première requête `minilm_linear` ou `/similar` ne paie pas son chargement ; s'il échoue, `minilm_linear` passe en Mode dégradé (`échec du chargement de l'encodeur`) et `/similar` devient indisponible, sans arrêter l'API.
@@ -417,6 +431,8 @@ log_level: INFO
 | `GET /health` | `{status: "ok" \| "degraded", default_model, models_loaded, models_unavailable: {nom: raison}, similarity_available}` |
 | `GET /models` | `[{name, loaded, version (trained_at), size_mb (dossier servi, mesuré à la volée), test_metrics}]`, `test_metrics` (`micro_f1`, `macro_f1`, `precision_at_1`, `recall_at_3`, `latency_p50_ms`) lu dans `reports/metrics/<name>.json`, `null` s'il est absent |
 | `POST /predict` | body `{title, model?, top_k = 5}` → `{model, tags: [{tag, score, above_threshold}], latency_ms}` |
+| `POST /predict/batch` | body `{titles (1 à max_batch_titles), model?, top_k = 5}` → `{model, n_titles, predictions: [{index, title, tags}], latency_ms}` |
+| `POST /predict/file` | multipart `file` (`.csv` à colonne `title`, ou `.txt` un titre par ligne, UTF-8), `model?` (`""` = absent), `top_k` (1 à 50, défaut 5) → même réponse que `/predict/batch` |
 | `POST /predict/compare` | body `{title, top_k = 5}` → `{predictions: [...]}`, une entrée par modèle chargé |
 | `POST /similar` | body `{title, k = search.k}` → `{results: [{post_id, title, tags, score}], latency_ms}` |
 
@@ -428,7 +444,12 @@ Codes HTTP :
 | 404 | `model` absent du registre (`UnknownModelError`), message listant les noms valides |
 | 404 | `model` du registre mais non activé dans `serving.yaml` : aucun réessai ne peut réussir sans changer la configuration ; message listant les modèles activés |
 | 422 | titre de moins de 3 ou de plus de 300 caractères après `strip`, `top_k` ou `k` < 1 ou > 50 (constante de contrat `api.schemas.MAX_RESULTS`) |
+| 413 | corps de requête > `max_upload_bytes` + 65 536 octets (en-tête `Content-Length` ou octets comptés au fil de l'eau, **avant tout parsing** ; le middleware répond lui-même et la lecture s'arrête), fichier > `max_upload_bytes`, ou plus de `max_batch_titles` titres (JSON ou fichier) |
+| 415 | extension autre que `.csv` ou `.txt` (insensible à la casse), nom de fichier absent, ou `Content-Type` présent mais hors de `text/csv`, `text/plain`, `application/csv`, `application/vnd.ms-excel`, `application/octet-stream` |
+| 422 | (batch et fichier) fichier vide, encodage autre que UTF-8, octet NUL, CSV mal formé, colonne `title` absente, aucun titre, titre hors de 3 à 300 caractères (le détail donne 10 numéros de ligne au plus, **jamais le contenu**), `top_k` invalide, `file` manquant |
 | 503 | modèle activé dans `serving.yaml` mais non chargeable (artefact manquant, erreur de chargement : Mode dégradé), aucun modèle chargé, ou `/similar` sans index (pas de `minilm_linear`, index absent ou construit avec un autre encodeur) |
+
+**Lot de titres.** `TaggingService.suggest_batch` vérifie la taille du lot, résout le modèle, puis fait **un seul** `predict_proba` sur tous les titres ; le classement (`_rank`) est partagé avec `suggest`, donc un titre reçoit la même Suggestion seul ou dans un lot. Le module `stacktagger.api.uploads` (sans serveur) porte `parse_titles_file`, les erreurs `UploadError` (413, 415, 422, messages en français sans contenu utilisateur) et `BodySizeLimitMiddleware` (ASGI pur, actif sur `POST /predict/batch` et `/predict/file`). `/predict/file` lit le fichier de façon bornée (`max_upload_bytes + 1` octets) puis exécute la prédiction dans un thread. Journalisation : un événement `batch_prediction` (`model`, `n_titles`, `latency_ms`, `source` = `json` ou `file`), **sans titre, tag ni nom de fichier** ; l'événement `prediction` de `/predict`, qui contient `title`, reste tel quel (hors périmètre du lot).
 
 Repli du modèle par défaut : sans `model`, `/predict` utilise `default_model` ; s'il n'est pas chargé, le premier modèle chargé dans l'ordre de `serving.yaml` (en pratique `tfidf_linear`). Le champ `model` de la réponse indique toujours le modèle réellement utilisé. `above_threshold` applique `metrics.apply_thresholds` (`score >= seuil`) ; la Suggestion n'est jamais vide, même quand aucun tag n'atteint son seuil.
 
@@ -443,9 +464,10 @@ Logs : une ligne JSON par enregistrement (`api.logging.JsonFormatter` : `ts`, `l
 
 ## 13. Démo (`app/`, `stacktagger.app_client`, `stacktagger.app_reports`, T11)
 
-`make app` lance `uv run streamlit run app/streamlit_app.py --server.port 8501`. La démo a trois onglets : « Suggérer des tags », « Questions similaires » et « Comparaison des modèles ». `app/streamlit_app.py` ne fait que du rendu ; toute la logique testable vit dans deux modules de `src/stacktagger/` :
+`make app` lance `uv run streamlit run app/streamlit_app.py --server.port 8501`. La démo a quatre onglets : « Suggérer des tags », « Questions similaires », « Comparaison des modèles » et « Prédiction par fichier » (T23). `app/streamlit_app.py` ne fait que du rendu ; toute la logique testable vit dans deux modules de `src/stacktagger/` :
 
 - `app_client.ApiClient` : client HTTP de `/health`, `/predict/compare` et `/similar`. Chaque appel porte un timeout explicite (`HEALTH_TIMEOUT_S`, `REQUEST_TIMEOUT_S`). Seules deux exceptions en sortent : `ApiUnavailableError` (connexion refusée ou timeout, message qui rappelle `make serve` et `docker compose up`) et `ApiError` (`status_code`, `detail` lisible ; le 422 de FastAPI est aplati, une réponse inattendue donne « réponse inattendue de l'API »). La session HTTP est injectable : les tests utilisent `tests/fixtures/fake_api.FakeSession` (sans réseau) ou le `TestClient` FastAPI (test de contrat).
+- **Onglet « Prédiction par fichier »** : `st.file_uploader` (`.csv` à colonne `title` ou `.txt`), téléchargement d'un exemple généré par `app_client.example_csv` à partir des exemples de l'onglet 1 (l'image de la démo n'embarque pas `data/`), choix du modèle (les modèles chargés, le recommandé d'abord ; sans `/health`, « modèle par défaut de l'API ») et de `top_k`, puis un tableau `Titre | Prédiction | Suggestion` et le téléchargement des résultats (`app_client.results_to_csv`, cellules neutralisées contre l'injection de formules). Le résultat est gardé dans `st.session_state` pour survivre au rerun d'un téléchargement. Les erreurs 413, 415 et 422 affichent le `detail` écrit par l'API : **aucune limite chiffrée n'est écrite dans `app/`**. Test : `AppTest` ne pilote pas `file_uploader`, le test remplace `st.file_uploader` par un faux fichier (`name`, `getvalue()`).
 - `app_reports.load_comparison(reports_dir)` : lecture des rapports versionnés pour l'onglet 3, `comparison_table` (colonnes en français, `—` pour une valeur absente) et `recommend` (encadré de recommandation).
 
 **Variables d'environnement.** Seulement deux :

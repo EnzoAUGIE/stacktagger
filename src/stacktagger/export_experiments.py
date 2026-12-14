@@ -24,6 +24,7 @@ logger = logging.getLogger(__name__)
 
 SCHEMA_VERSION = 1
 EXPERIMENTS_ISSUE = 8
+MAX_ISSUE_NUMBER = 10**9
 CRITERION = "mean_val_micro_f1_over_seeds"
 RETAINED_MARK = "(retenue)"
 SEEDS_MODEL = "distilbert"
@@ -77,10 +78,26 @@ def parse_experiments(body: str) -> dict[str, Any]:
     }
 
 
+def _issue_number(value: str | int) -> int:
+    """A strictly positive integer issue number (argparse ``type``); nothing else reaches ``gh``."""
+    text = str(value)
+    if isinstance(value, bool) or not text.isascii() or not text.isdecimal():
+        raise argparse.ArgumentTypeError(f"invalid issue number: {value!r}")
+    number = int(text)
+    if not 0 < number <= MAX_ISSUE_NUMBER:
+        raise argparse.ArgumentTypeError(f"issue number out of range: {number}")
+    return number
+
+
 def fetch_comments(issue: int) -> list[dict[str, Any]]:
-    """Comments of ``issue`` in the current repository (``gh api``, read only)."""
+    """Comments of ``issue`` in the current repository (``gh api``, read only).
+
+    The command is an argument list (no shell) and ``issue`` is validated as an integer.
+    """
+    issue = _issue_number(issue)
     done = subprocess.run(
         ["gh", "api", f"repos/{{owner}}/{{repo}}/issues/{issue}/comments"],
+        shell=False,
         check=True,
         capture_output=True,
         text=True,
@@ -100,7 +117,7 @@ def _first_parsable(comments: list[dict[str, Any]]) -> tuple[dict[str, Any], dic
 def main(argv: list[str] | None = None) -> int:
     """CLI entry point (``make experiments-summary``)."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--issue", type=int, default=EXPERIMENTS_ISSUE)
+    parser.add_argument("--issue", type=_issue_number, default=EXPERIMENTS_ISSUE)
     args = parser.parse_args(argv)
     setup_logging()
     cfg = load_config()

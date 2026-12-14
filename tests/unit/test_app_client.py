@@ -13,11 +13,15 @@ from stacktagger.app_client import (
     ApiClient,
     ApiError,
     ApiUnavailableError,
+    BatchSuggestion,
     ModelSuggestion,
     SimilarQuestion,
     TagSuggestion,
+    TitleSuggestion,
     client_from_env,
+    example_csv,
     order_for_display,
+    results_to_csv,
 )
 from tests.fixtures.fake_api import HEALTH_DEGRADED, FakeResponse, FakeSession
 
@@ -201,3 +205,134 @@ def test_order_for_display_keeps_api_order_when_recommended_is_absent():
     names = ["tfidf_linear", "naive"]
     ordered = order_for_display([_suggestion(n) for n in names], recommended="minilm_linear")
     assert [s.model for s in ordered] == names
+
+
+# --- predict_file, results_to_csv, example_csv (T23) ---------------------------------------------
+
+
+def test_predict_file_posts_a_multipart_upload_and_parses_the_batch():
+    session = FakeSession.healthy()
+    batch = _client(session).predict_file("titles.csv", b"title\nabc\n", model=None, top_k=3)
+
+    [call] = session.calls
+    assert (call.method, call.url) == ("POST", f"{BASE}/predict/file")
+    assert call.files == {"file": ("titles.csv", b"title\nabc\n", "text/csv")}
+    assert call.data == {"top_k": "3"}  # no "model" field when the API default is wanted
+    assert call.json is None
+    assert call.timeout == app_client.FILE_TIMEOUT_S > app_client.REQUEST_TIMEOUT_S
+
+    assert isinstance(batch, BatchSuggestion)
+    assert (batch.model, batch.n_titles, batch.latency_ms) == ("minilm_linear", 2, 6.5)
+    first = batch.predictions[0]
+    assert isinstance(first, TitleSuggestion)
+    assert (first.index, first.title) == (0, "Parsing JSON with python requests")
+    assert first.tags[0] == TagSuggestion("python", 0.91, True)
+    assert first.predicted == ["python"]
+    assert batch.predictions[1].predicted == ["json", "python"]
+
+
+def test_predict_file_sends_the_model_when_chosen():
+    session = FakeSession.healthy()
+    _client(session).predict_file("t.txt", b"abc", model="tfidf_linear", top_k=5)
+    assert session.calls[0].data == {"top_k": "5", "model": "tfidf_linear"}
+
+
+@pytest.mark.parametrize(
+    ("filename", "content_type"),
+    [
+        ("a.csv", "text/csv"),
+        ("A.TXT", "text/plain"),
+        ("a.json", "application/octet-stream"),
+        ("noext", "application/octet-stream"),
+    ],
+)
+def test_predict_file_declares_a_content_type_from_the_extension(filename, content_type):
+    session = FakeSession.healthy()
+    _client(session).predict_file(filename, b"x", model=None, top_k=1)
+    assert session.calls[0].files["file"][2] == content_type
+
+
+@pytest.mark.parametrize(
+    ("status", "detail"),
+    [
+        (413, "Fichier trop volumineux : 2000000 octets au maximum."),
+        (415, "Format de fichier non pris en charge : extensions acceptées .csv et .txt."),
+        (422, "Fichier vide."),
+    ],
+)
+def test_predict_file_errors_carry_the_detail_written_by_the_api(status, detail):
+    session = FakeSession({("POST", "/predict/file"): FakeResponse(status, {"detail": detail})})
+    with pytest.raises(ApiError) as info:
+        _client(session).predict_file("t.txt", b"x", model=None, top_k=1)
+    assert (info.value.status_code, info.value.detail) == (status, detail)
+
+
+def test_predict_file_unreachable_api_raises_api_unavailable():
+    session = FakeSession.failing(requests.ConnectionError("refused"))
+    with pytest.raises(ApiUnavailableError):
+        _client(session).predict_file("t.txt", b"x", model=None, top_k=1)
+
+
+def test_predict_file_unexpected_payload_is_an_api_error():
+    session = FakeSession({("POST", "/predict/file"): FakeResponse(200, {"model": "x"})})
+    with pytest.raises(ApiError, match="inattendue"):
+        _client(session).predict_file("t.txt", b"x", model=None, top_k=1)
+
+
+def _batch() -> BatchSuggestion:
+    return BatchSuggestion(
+        model="minilm_linear",
+        n_titles=2,
+        predictions=[
+            TitleSuggestion(
+                0,
+                "How to sort, really?",
+                [TagSuggestion("python", 0.911, True), TagSuggestion("json", 0.1, False)],
+            ),
+            TitleSuggestion(1, "nothing fits", [TagSuggestion("java", 0.05, False)]),
+        ],
+        latency_ms=1.0,
+    )
+
+
+def test_results_to_csv_has_the_documented_columns_and_formats():
+    lines = results_to_csv(_batch()).splitlines()
+    assert lines[0] == "index,title,predicted_tags,suggestion"
+    assert lines[1] == '0,"How to sort, really?",python,python:0.91;json:0.10'
+    assert lines[2] == "1,nothing fits,,java:0.05"  # empty Prediction: empty cell
+
+
+def test_results_to_csv_round_trips_through_the_csv_module():
+    import csv
+    import io
+
+    rows = list(csv.DictReader(io.StringIO(results_to_csv(_batch()))))
+    assert [r["title"] for r in rows] == ["How to sort, really?", "nothing fits"]
+    assert rows[0]["predicted_tags"] == "python"
+
+
+def test_results_to_csv_neutralises_spreadsheet_formulas():
+    batch = BatchSuggestion(
+        "m",
+        1,
+        [TitleSuggestion(0, '=HYPERLINK("http://evil")', [TagSuggestion("-x", 0.5, True)])],
+        1.0,
+    )
+    row = results_to_csv(batch).splitlines()[1]
+    assert row.startswith("0,\"'=HYPERLINK")
+    assert ",'-x," in row
+
+
+def test_example_csv_is_a_header_and_one_quoted_title_per_line():
+    text = example_csv(["How to sort?", 'say "hi", please'])
+    assert text == 'title\n"How to sort?"\n"say ""hi"", please"\n'
+
+
+def test_example_csv_is_accepted_back_by_the_api_parser():
+    from stacktagger.api.uploads import UploadLimits, parse_titles_file
+
+    titles = ["How to sort a list?", "Why, oh why?"]
+    parsed = parse_titles_file(
+        "e.csv", "text/csv", example_csv(titles).encode(), UploadLimits(1000, 10)
+    )
+    assert parsed == titles

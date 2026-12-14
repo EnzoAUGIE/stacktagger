@@ -38,6 +38,7 @@ class Paths(_Section):
     serving: Path
     error_analysis: Path
     distilbert_experiments: Path
+    distilbert_checkpoints: Path
 
 
 class LabelsConfig(_Section):

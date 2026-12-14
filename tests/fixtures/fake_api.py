@@ -52,6 +52,30 @@ COMPARE: dict[str, Any] = {
     ]
 }
 
+BATCH: dict[str, Any] = {
+    "model": "minilm_linear",
+    "n_titles": 2,
+    "predictions": [
+        {
+            "index": 0,
+            "title": "Parsing JSON with python requests",
+            "tags": [
+                {"tag": "python", "score": 0.91, "above_threshold": True},
+                {"tag": "json", "score": 0.12, "above_threshold": False},
+            ],
+        },
+        {
+            "index": 1,
+            "title": "Read a JSON file",
+            "tags": [
+                {"tag": "json", "score": 0.77, "above_threshold": True},
+                {"tag": "python", "score": 0.4, "above_threshold": True},
+            ],
+        },
+    ],
+    "latency_ms": 6.5,
+}
+
 SIMILAR: dict[str, Any] = {
     "results": [
         {
@@ -83,6 +107,8 @@ class Call:
     url: str
     json: Any
     timeout: float | None
+    data: Any = None
+    files: Any = None
 
 
 @dataclass
@@ -99,16 +125,30 @@ class FakeSession:
                 ("GET", "/health"): FakeResponse(200, health or HEALTH_OK),
                 ("POST", "/predict/compare"): FakeResponse(200, COMPARE),
                 ("POST", "/similar"): FakeResponse(200, SIMILAR),
+                ("POST", "/predict/file"): FakeResponse(200, BATCH),
             }
         )
 
     @classmethod
     def failing(cls, exc: BaseException) -> FakeSession:
-        methods_paths = [("GET", "/health"), ("POST", "/predict/compare"), ("POST", "/similar")]
+        methods_paths = [
+            ("GET", "/health"),
+            ("POST", "/predict/compare"),
+            ("POST", "/similar"),
+            ("POST", "/predict/file"),
+        ]
         return cls(dict.fromkeys(methods_paths, exc))
 
-    def _route(self, method: str, url: str, body: Any, timeout: float | None) -> FakeResponse:
-        self.calls.append(Call(method, url, body, timeout))
+    def _route(
+        self,
+        method: str,
+        url: str,
+        body: Any,
+        timeout: float | None,
+        data: Any = None,
+        files: Any = None,
+    ) -> FakeResponse:
+        self.calls.append(Call(method, url, body, timeout, data, files))
         path = "/" + url.split("://", 1)[-1].split("/", 1)[-1]
         target = self.routes.get((method, path), FakeResponse(404, {"detail": "Not Found"}))
         if isinstance(target, BaseException):
@@ -118,5 +158,13 @@ class FakeSession:
     def get(self, url: str, *, timeout: float | None = None) -> FakeResponse:
         return self._route("GET", url, None, timeout)
 
-    def post(self, url: str, *, json: Any = None, timeout: float | None = None) -> FakeResponse:
-        return self._route("POST", url, json, timeout)
+    def post(
+        self,
+        url: str,
+        *,
+        json: Any = None,
+        data: Any = None,
+        files: Any = None,
+        timeout: float | None = None,
+    ) -> FakeResponse:
+        return self._route("POST", url, json, timeout, data, files)

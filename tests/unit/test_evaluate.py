@@ -147,3 +147,17 @@ def test_evaluate_model_rejects_model_whose_labels_differ_from_the_data(
     model = KeywordModel(["python", "c#", "java"], {}, 0)
     with pytest.raises(ValueError, match="labels"):
         evaluate_model(model, keyword_data, tmp_project, tmp_path / "models" / "keyword")
+
+
+def test_model_size_excludes_the_training_checkpoints(tmp_project, keyword_data):
+    model_dir = tmp_project.paths.models_dir / "keyword"
+    KeywordModel(LABELS, {}, 0).save(model_dir)
+    before = evaluate_model(KeywordModel(LABELS, {}, 0), keyword_data, tmp_project, model_dir)
+
+    nested = model_dir / "checkpoints" / "seed-1"
+    nested.mkdir(parents=True)
+    (nested / "e0001.last.safetensors").write_bytes(b"\0" * 2_000_000)
+    object.__setattr__(tmp_project.paths, "distilbert_checkpoints", model_dir / "checkpoints")
+
+    after = evaluate_model(KeywordModel(LABELS, {}, 0), keyword_data, tmp_project, model_dir)
+    assert after["ops"]["model_size_mb"] == before["ops"]["model_size_mb"]

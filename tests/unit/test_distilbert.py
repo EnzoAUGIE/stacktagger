@@ -363,3 +363,49 @@ def test_with_two_seeds_the_best_one_is_kept(tiny_backbone, slow_params, context
     assert model.best_seed == best["seed"]
     kept_f1 = f1_score(Y_val, predict_tags(model, X_val), average="micro", zero_division=0)
     assert kept_f1 == pytest.approx(best["val_micro_f1"])
+
+
+# --- EarlyStopping state (checkpoints) ----------------------------------------------------------
+
+
+def test_early_stopping_state_dict_round_trips_and_continues_identically():
+    scores = [0.4, 0.5, 0.45, 0.44, 0.43]
+    reference = EarlyStopping(patience=2)
+    verdicts = [reference.update(s) for s in scores]
+
+    first = EarlyStopping(patience=2)
+    for s in scores[:3]:
+        first.update(s)
+    restored = EarlyStopping(patience=2)
+    restored.load_state_dict(first.state_dict())
+    assert [*[True] * 3, *[restored.update(s) for s in scores[3:]]] == verdicts
+    assert (restored.best_epoch, restored.best_score) == (2, 0.5)
+
+
+def test_early_stopping_state_is_json_serialisable():
+    import json
+
+    stopper = EarlyStopping(patience=2)
+    assert json.loads(json.dumps(stopper.state_dict()))["bad_epochs"] == 0
+    stopper.update(0.3)
+    assert json.loads(json.dumps(stopper.state_dict())) == {
+        "best_score": 0.3,
+        "best_epoch": 1,
+        "bad_epochs": 0,
+        "epoch": 1,
+    }
+
+
+def test_resume_without_a_checkpoints_directory_raises_a_value_error(params, real_config):
+    import dataclasses
+
+    from stacktagger.models.context import ModelContext
+
+    context = dataclasses.replace(ModelContext.from_config(real_config), checkpoints_dir=None)
+    model = DistilBertModel(["a"], params, 42, context=context)
+    with pytest.raises(ValueError, match="checkpoints"):
+        model.fit(["x"], np.zeros((1, 1)), ["y"], np.zeros((1, 1)), resume=True)
+
+
+def test_distilbert_declares_resume_support():
+    assert DistilBertModel.supports_resume is True

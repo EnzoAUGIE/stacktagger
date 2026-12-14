@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help setup setup-extra data train-baseline train-bert index evaluate report val-summary experiments-summary error-analysis all mlflow serve app \
+.PHONY: help setup setup-extra data train-baseline train-bert train-bert-resume index evaluate report val-summary experiments-summary error-analysis all mlflow serve app \
 	test test-slow cov lint format docker docker-down docker-logs export-onnx
 
 help: ## Liste les cibles disponibles
@@ -20,6 +20,9 @@ train-baseline: ## Entraîne naive, tfidf_linear, minilm_linear
 
 train-bert: ## Entraîne DistilBERT
 	uv run python -m stacktagger.train --model distilbert
+
+train-bert-resume: ## Reprend DistilBERT depuis models/distilbert/checkpoints/ (T21)
+	uv run python -m stacktagger.train --model distilbert --resume
 
 index: ## Construit l'index de similarité et reports/similarity.json (T09)
 	uv run python -m stacktagger.search.similarity

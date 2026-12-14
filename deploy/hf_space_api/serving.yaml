@@ -1,0 +1,12 @@
+# Modèles servis par le Space API (T24). Identique à configs/serving.yaml sauf : port 7860,
+# pas de DistilBERT par défaut (modèle plus lourd, torch CPU), et CORS limité à la démo.
+# Un modèle absent du dépôt de modèles passe en mode dégradé, l'API démarre quand même.
+models: [minilm_linear, tfidf_linear, naive]
+default_model: minilm_linear
+similarity: true
+host: 0.0.0.0
+port: 7860
+log_level: INFO
+max_upload_bytes: 2000000
+max_batch_titles: 1000
+cors_origins: ["https://enzoaugie-stacktagger.hf.space"]

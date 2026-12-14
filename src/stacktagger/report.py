@@ -106,8 +106,16 @@ def _read_versioned(path: Path, root: Path, warnings: list[str]) -> dict[str, An
     return data
 
 
+def _one_line(message: str) -> str:
+    """Escape CR, LF and the other control characters (log injection, python:S5145)."""
+    return "".join(
+        ch if ch.isprintable() else ch.encode("unicode_escape").decode("ascii") for ch in message
+    )
+
+
 def _warn(warnings: list[str], message: str) -> None:
-    logger.warning(message)
+    """Log ``message`` on one line; ``warnings`` (rendered in the report) keeps it as is."""
+    logger.warning("%s", _one_line(message))
     warnings.append(message)
 
 
