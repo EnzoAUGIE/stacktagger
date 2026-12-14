@@ -29,7 +29,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--with-distilbert",
         action="store_true",
-        help="also publish distilbert (256 Mo ; checkpoints never included)",
+        help="also publish distilbert (heavier; checkpoints never included)",
     )
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(message)s")

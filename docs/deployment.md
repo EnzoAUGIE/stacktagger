@@ -156,7 +156,7 @@ Deux Spaces Docker publics : `EnzoAUGIE/stacktagger-api` (API FastAPI) et `EnzoA
 ```bash
 # 1. Modèles : essai à blanc (liste les fichiers, rien n'est envoyé), puis publication
 uv run python scripts/publish_models_hf.py
-uv run python scripts/publish_models_hf.py --push            # ajouter --with-distilbert (256 Mo) si voulu
+uv run python scripts/publish_models_hf.py --push            # ajouter --with-distilbert (modèle plus lourd, désactivé par défaut) si voulu
 
 # 2. Spaces : construire les contextes (sans réseau), essai à blanc, puis déploiement
 bash scripts/deploy_hf_spaces.sh stage build/hf_spaces

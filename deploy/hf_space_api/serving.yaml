@@ -1,5 +1,5 @@
 # Modèles servis par le Space API (T24). Identique à configs/serving.yaml sauf : port 7860,
-# pas de DistilBERT par défaut (torch CPU, 256 Mo), et CORS limité à la démo.
+# pas de DistilBERT par défaut (modèle plus lourd, torch CPU), et CORS limité à la démo.
 # Un modèle absent du dépôt de modèles passe en mode dégradé, l'API démarre quand même.
 models: [minilm_linear, tfidf_linear, naive]
 default_model: minilm_linear
