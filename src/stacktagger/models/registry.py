@@ -10,6 +10,7 @@ import importlib
 from stacktagger.config import Config
 from stacktagger.models.base import TagModel
 from stacktagger.models.context import ModelContext
+from stacktagger.models.encoder import EncoderRuntime
 
 MODEL_REGISTRY: dict[str, str] = {
     "naive": "stacktagger.models.naive:NaiveModel",
@@ -72,10 +73,17 @@ def create_model(name: str, cfg: Config, labels: list[str]) -> TagModel:
 
 
 def load_model(name: str, cfg: Config) -> TagModel:
-    """Load a trained model from ``<models_dir>/<name>/``."""
+    """Load a trained model from ``<models_dir>/<name>/``.
+
+    Classes declaring ``uses_encoder_runtime`` also receive the ``EncoderRuntime`` of the config.
+    """
     path = cfg.paths.models_dir / name
     if not path.is_dir():
         raise FileNotFoundError(
             f"{path} not found. Train it first with `make train-baseline` or `make train-bert`."
         )
-    return get_model_class(name).load(path)
+    cls = get_model_class(name)
+    if getattr(cls, "uses_encoder_runtime", False):
+        # Not part of the TagModel Protocol, hence unknown to type checkers.
+        return cls.load(path, runtime=EncoderRuntime.from_config(cfg))  # type: ignore[call-arg]
+    return cls.load(path)

@@ -22,7 +22,12 @@ from sklearn.multiclass import OneVsRestClassifier
 
 from stacktagger.models.base import load_labels_and_thresholds, save_labels_and_thresholds
 from stacktagger.models.context import ModelContext
-from stacktagger.models.encoder import SentenceEncoder, TextEncoder
+from stacktagger.models.encoder import (
+    EncoderRuntime,
+    SentenceEncoder,
+    TextEncoder,
+    load_encoder,
+)
 from stacktagger.models.tfidf_linear import search_linear_head
 
 logger = logging.getLogger(__name__)
@@ -89,6 +94,8 @@ class MiniLMLinearModel:
     """Frozen MiniLM title embeddings with a one-vs-rest logistic regression head."""
 
     name = "minilm_linear"
+    # ``registry.load_model`` passes the ``EncoderRuntime`` of the config to ``load``.
+    uses_encoder_runtime = True
 
     def __init__(
         self,
@@ -201,19 +208,25 @@ class MiniLMLinearModel:
         self._encoder.save(path / ENCODER_DIR)
 
     @classmethod
-    def load(cls, path: Path) -> MiniLMLinearModel:
+    def load(cls, path: Path, *, runtime: EncoderRuntime | None = None) -> MiniLMLinearModel:
         """Rebuild a fitted model from ``path`` without context; the encoder loads on CPU.
 
-        The encoder is read offline from ``path/encoder``. An artefact saved without it (before
-        #25) falls back to the Hub identifier ``params["encoder"]`` (Hugging Face cache).
+        The encoder is read offline from ``path/encoder`` and run by ``runtime`` (torch when
+        ``None``). An artefact saved without it (before #25) falls back to the Hub identifier
+        ``params["encoder"]`` (Hugging Face cache), with the torch backend only.
+
+        Raises:
+            FileNotFoundError: if a file of the artefact, or of the ONNX encoder, is missing.
         """
         labels, thresholds = load_labels_and_thresholds(path)
         payload = json.loads((path / MINILM_FILE).read_text(encoding="utf-8"))
         params = payload["params"]
         options = {"batch_size": params["batch_size"], "normalize": params["normalize_embeddings"]}
         encoder_dir = path / ENCODER_DIR
-        if encoder_dir.is_dir():
-            encoder = SentenceEncoder.load(encoder_dir, device="cpu", **options)
+        runtime = runtime or EncoderRuntime()
+        # The Hub fallback below needs torch: any other backend requires encoder/.
+        if encoder_dir.is_dir() or runtime.backend != "torch":
+            encoder = load_encoder(encoder_dir, runtime=runtime, **options)
         else:
             logger.warning(
                 "%s has no %s/ directory: loading the encoder %r from the Hugging Face Hub "

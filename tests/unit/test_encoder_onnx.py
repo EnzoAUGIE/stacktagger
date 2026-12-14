@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
 import sys
 
 import numpy as np
 import pytest
+from sklearn.linear_model import LogisticRegression
+from sklearn.multiclass import OneVsRestClassifier
 
 from stacktagger.models.encoder import TextEncoder
 from stacktagger.models.encoder_onnx import OnnxEncoder
@@ -133,3 +137,59 @@ def test_save_copies_the_tokenizer_and_the_onnx_folder(encoder_dir, tmp_path):
     assert np.allclose(reloaded.encode(["django"]), encoder.encode(["django"]))
     encoder.save(encoder_dir)  # saving onto itself is a no-op, not an error
     assert np.allclose(_load(encoder_dir).encode(["django"]), encoder.encode(["django"]))
+
+
+_SERVE_WITHOUT_DL = """
+import sys
+
+import stacktagger.api.main
+import stacktagger.api.space
+import stacktagger.models.encoder_onnx
+from stacktagger.config import load_config
+from stacktagger.models.registry import load_model
+
+cfg = load_config()
+assert cfg.encoder.backend == "onnx"
+for name in ("minilm_linear", "naive"):
+    load_model(name, cfg).predict_proba(["how to fix django"])
+print([m for m in ("torch", "transformers", "sentence_transformers") if m in sys.modules])
+"""
+
+
+def test_serving_minilm_with_onnx_never_imports_torch(tmp_project):
+    """E10: imports of the API, then real artefacts loaded with the ONNX backend."""
+    from stacktagger.models.context import ModelContext
+    from stacktagger.models.minilm_linear import MiniLMLinearModel
+    from stacktagger.models.naive import NaiveModel
+
+    labels = ["django", "jquery"]
+    Y = np.array([[1, 0], [0, 1]] * 4)
+    titles = ["django list", "jquery loop"] * 4
+    directory = write_fake_onnx_encoder(tmp_project.root / "source")
+    minilm = MiniLMLinearModel(
+        labels,
+        tmp_project.models["minilm_linear"],
+        seed=0,
+        encoder=_load(directory),
+    )
+    minilm.head = OneVsRestClassifier(LogisticRegression()).fit(minilm.encoder.encode(titles), Y)
+    minilm.thresholds = np.full(2, 0.5)
+    minilm.save(tmp_project.paths.models_dir / "minilm_linear")
+    context = ModelContext.from_config(tmp_project)
+    naive = NaiveModel(labels, tmp_project.models["naive"], seed=0, context=context)
+    naive.fit(titles, Y, titles, Y)
+    naive.save(tmp_project.paths.models_dir / "naive")
+
+    env = os.environ | {
+        "STACKTAGGER_CONFIG": str(tmp_project.root / "configs" / "config.yaml"),
+        "STACKTAGGER_ENCODER_BACKEND": "onnx",
+    }
+    result = subprocess.run(
+        [sys.executable, "-c", _SERVE_WITHOUT_DL],
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip().splitlines()[-1] == "[]"

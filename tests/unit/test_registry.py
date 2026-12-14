@@ -8,8 +8,10 @@ import sys
 import numpy as np
 import pytest
 
+from stacktagger.config import load_config
 from stacktagger.models import registry
 from stacktagger.models.context import ModelContext
+from stacktagger.models.encoder import EncoderRuntime
 from stacktagger.models.registry import (
     ModelUnavailableError,
     UnknownModelError,
@@ -97,3 +99,37 @@ def test_importing_registry_does_not_load_torch():
     )
     result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
+
+
+class _RuntimeAware(ConstantModel):
+    uses_encoder_runtime = True
+    seen: list = []
+
+    @classmethod
+    def load(cls, path, *, runtime=None):
+        cls.seen.append(runtime)
+        return super().load(path)
+
+
+def test_load_model_hands_the_encoder_runtime_to_models_that_use_an_encoder(
+    monkeypatch, tmp_project
+):
+    monkeypatch.setitem(
+        registry.MODEL_REGISTRY, "minilm_linear", "tests.unit.test_registry:_RuntimeAware"
+    )
+    monkeypatch.setenv("STACKTAGGER_ENCODER_BACKEND", "onnx")
+    cfg = load_config(tmp_project.root / "configs" / "config.yaml")
+    model = ConstantModel(["a", "b"], {}, 0).fit(
+        ["x"], np.array([[1, 0]]), ["x"], np.array([[1, 0]])
+    )
+    model.save(cfg.paths.models_dir / "minilm_linear")
+    _RuntimeAware.seen = []
+
+    load_model("minilm_linear", cfg)
+
+    assert _RuntimeAware.seen == [EncoderRuntime.from_config(cfg)]
+    assert _RuntimeAware.seen[0].backend == "onnx"
+
+
+def test_minilm_linear_declares_that_it_uses_an_encoder_runtime():
+    assert get_model_class("minilm_linear").uses_encoder_runtime is True
