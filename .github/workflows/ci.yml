@@ -205,6 +205,29 @@ jobs:
           echo "code de sortie : $code"
           [ "$code" != "0" ] && [ "$code" != "124" ]
           grep -q 'Démarrage refusé' strict.log
+      # Artefacts factices (ONNX, TF-IDF, naive, index) écrits sans torch, puis montés : avec eux
+      # le démarrage strict doit réussir et servir /predict, toujours sans réseau.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2 (pas de tag majeur flottant depuis v8)
+        with:
+          enable-cache: true
+          python-version: "3.11"
+      - run: uv sync --locked --extra dev --extra serve
+      - name: Modèles factices
+        run: uv run python -m tests.fixtures.build_smoke_models "$RUNNER_TEMP/smoke_models"
+      - name: API Render avec modèles factices (démarrage strict, /health ok, /predict)
+        run: |
+          docker run -d --init --name render-api-smoke --network none \
+            -e STACKTAGGER_MODELS_REPO= -v "$RUNNER_TEMP/smoke_models:/app/models:ro" \
+            stacktagger-render-api:ci
+          for _ in $(seq 1 60); do
+            state="$(docker inspect -f '{{.State.Health.Status}}' render-api-smoke)"
+            [ "$state" = "healthy" ] && break
+            sleep 2
+          done
+          test "$state" = "healthy"
+          docker exec render-api-smoke python -c "import json, urllib.request as u; s = json.load(u.urlopen('http://127.0.0.1:10000/health', timeout=5))['status']; assert s == 'ok', s; print(s)"
+          docker exec render-api-smoke python -c "import urllib.request as u; r = u.urlopen(u.Request('http://127.0.0.1:10000/predict', data=b'{\"title\": \"How to fix a jquery error\"}', headers={'Content-Type': 'application/json'}), timeout=30); assert r.status == 200; print(r.read().decode())"
+          docker stop render-api-smoke
       - name: Démo Render (healthy sur $PORT)
         run: |
           docker run -d --init --name render-ui --network none -e PORT=10000 stacktagger-render-ui:ci
@@ -219,4 +242,5 @@ jobs:
         if: failure()
         run: |
           docker logs render-api || true
+          docker logs render-api-smoke || true
           docker logs render-ui || true

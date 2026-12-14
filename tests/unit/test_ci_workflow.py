@@ -84,7 +84,7 @@ def test_render_job_builds_both_render_images_without_push():
 def test_render_job_smoke_tests_without_any_network_access():
     _, runs = _render_job()
     containers = [ln for ln in runs.splitlines() if "docker run" in ln and "--name" in ln]
-    assert len(containers) == 3
+    assert len(containers) == 4
     assert all("--network none" in ln for ln in containers)
     assert "'torch', 'transformers', 'sentence_transformers'" in runs
     assert "degraded" in runs and "docker exec render-api" in runs
@@ -94,3 +94,10 @@ def test_render_job_requires_the_strict_startup_to_fail():
     _, runs = _render_job()
     assert '[ "$code" != "0" ]' in runs
     assert "grep -q 'Démarrage refusé'" in runs
+
+
+def test_render_job_serves_predict_from_fake_models_in_strict_mode():
+    _, runs = _render_job()
+    assert "python -m tests.fixtures.build_smoke_models" in runs
+    assert "smoke_models:/app/models:ro" in runs
+    assert "/predict'" in runs and "s == 'ok'" in runs
