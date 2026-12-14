@@ -1,6 +1,7 @@
-# Liste blanche (T12) : tout est exclu, puis seuls les fichiers nécessaires aux images sont
-# réautorisés. Volontairement exclus : .venv, data/, models/ et reports/ (montés en volume
-# par docker-compose.yml), mlruns/, .git, notebooks/, .claude/, .env*, tests/ et les caches.
+# Liste blanche (T12, T26) : tout est exclu, puis seuls les fichiers nécessaires aux images sont
+# réautorisés. Volontairement exclus : .venv, data/, models/, mlruns/, .git, notebooks/,
+# .claude/, .env*, tests/ et les caches. De reports/, seuls les JSON lus par les images Render
+# sont repris (docker-compose.yml monte reports/ en volume).
 *
 !src/
 !app/
@@ -8,5 +9,9 @@
 !pyproject.toml
 !uv.lock
 !README.md
+!deploy/render/
+!reports/metrics/
+!reports/val_metrics.json
+!reports/similarity.json
 **/__pycache__
 **/*.py[cod]

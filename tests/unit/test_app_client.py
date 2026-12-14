@@ -13,6 +13,7 @@ from stacktagger.app_client import (
     ApiClient,
     ApiError,
     ApiUnavailableError,
+    ApiWakingError,
     BatchSuggestion,
     ModelSuggestion,
     SimilarQuestion,
@@ -75,25 +76,26 @@ def test_similar_returns_questions_with_a_stack_overflow_link():
     assert session.calls[-1].json == {"title": "parse json", "k": 2}
 
 
-def test_every_call_carries_an_explicit_timeout():
+def test_every_call_carries_a_connect_and_a_read_timeout():
     session = FakeSession.healthy()
     client = _client(session)
     client.health()
     client.compare("title", 3)
     client.similar("title", 3)
-    timeouts = [call.timeout for call in session.calls]
-    assert timeouts == [
-        app_client.HEALTH_TIMEOUT_S,
-        app_client.REQUEST_TIMEOUT_S,
-        app_client.REQUEST_TIMEOUT_S,
-    ]
-    assert all(isinstance(t, float) and t > 0 for t in timeouts)
+    expected = (app_client.CONNECT_TIMEOUT_S, app_client.WAKE_TIMEOUT_S)
+    assert [call.timeout for call in session.calls] == [expected] * 3
+
+
+def test_read_timeout_outlasts_a_cold_start_and_connect_timeout_stays_short():
+    assert app_client.WAKE_TIMEOUT_S >= 90
+    assert app_client.FILE_TIMEOUT_S >= app_client.WAKE_TIMEOUT_S
+    assert 0 < app_client.CONNECT_TIMEOUT_S <= 5  # a stopped local API fails at once
 
 
 # --- error mapping -------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("exc", [requests.ConnectionError("refused"), requests.Timeout("too slow")])
+@pytest.mark.parametrize("exc", [requests.ConnectionError("refused")])
 def test_unreachable_api_raises_api_unavailable_with_start_hints(exc):
     client = _client(FakeSession.failing(exc))
     for call in (client.health, lambda: client.compare("title", 3), lambda: client.similar("t", 1)):
@@ -101,6 +103,16 @@ def test_unreachable_api_raises_api_unavailable_with_start_hints(exc):
             call()
         assert "make serve" in str(info.value)
         assert "docker compose up" in str(info.value)
+
+
+def test_a_timeout_means_the_api_is_waking_up():
+    client = _client(FakeSession.failing(requests.ReadTimeout("too slow")))
+    for call in (client.health, lambda: client.compare("title", 3), lambda: client.similar("t", 1)):
+        with pytest.raises(ApiWakingError) as info:
+            call()
+        assert str(info.value) == app_client.API_WAKING_MESSAGE
+    assert app_client.API_WAKING_MESSAGE.startswith("L'API se réveille, environ 1 min")
+    assert issubclass(ApiWakingError, ApiUnavailableError)  # still only two exception families
 
 
 @pytest.mark.parametrize(
@@ -219,7 +231,7 @@ def test_predict_file_posts_a_multipart_upload_and_parses_the_batch():
     assert call.files == {"file": ("titles.csv", b"title\nabc\n", "text/csv")}
     assert call.data == {"top_k": "3"}  # no "model" field when the API default is wanted
     assert call.json is None
-    assert call.timeout == app_client.FILE_TIMEOUT_S > app_client.REQUEST_TIMEOUT_S
+    assert call.timeout == (app_client.CONNECT_TIMEOUT_S, app_client.FILE_TIMEOUT_S)
 
     assert isinstance(batch, BatchSuggestion)
     assert (batch.model, batch.n_titles, batch.latency_ms) == ("minilm_linear", 2, 6.5)

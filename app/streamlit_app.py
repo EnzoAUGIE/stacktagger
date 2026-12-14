@@ -8,6 +8,7 @@ Run with ``make app``.
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 import altair as alt
@@ -16,13 +17,17 @@ import streamlit as st
 
 from stacktagger import app_client, app_reports
 from stacktagger.app_client import (
+    API_WAKING_MESSAGE,
     ApiClient,
     ApiError,
     ApiUnavailableError,
+    ApiWakingError,
     BatchSuggestion,
     HealthStatus,
     ModelSuggestion,
 )
+
+logger = logging.getLogger("stacktagger.streamlit_app")
 
 TAB_LABELS = [
     "Suggérer des tags",
@@ -52,6 +57,12 @@ WINNERS_CURSE = (
 )
 
 
+WAKING_SPINNER = "L'API se réveille, environ 1 min…"
+UNEXPECTED_ERROR = (
+    "Une erreur inattendue s'est produite. Rechargez la page ou réessayez dans un instant."
+)
+
+
 def _show_api_error(exc: ApiError) -> None:
     if exc.status_code == 422:
         st.error(f"Requête refusée : {TITLE_LENGTH_ERROR}.")
@@ -59,12 +70,6 @@ def _show_api_error(exc: ApiError) -> None:
         st.error(exc.detail)
     else:
         st.error(f"Erreur de l'API (HTTP {exc.status_code}) : {exc.detail}")
-
-
-API_WAKING_MESSAGE = (
-    "L'API est peut-être en veille ou en cours de démarrage (Space gratuit : comptez une à deux "
-    "minutes). Patientez puis cliquez sur « Réessayer »."
-)
 
 
 def _show_api_waking() -> None:
@@ -78,7 +83,11 @@ def render_sidebar(client: ApiClient) -> HealthStatus | None:
     st.sidebar.header("API")
     st.sidebar.caption(client.base_url)
     try:
-        health = client.health()
+        with st.sidebar, st.spinner(WAKING_SPINNER):
+            health = client.health()
+    except ApiWakingError:
+        _show_api_waking()
+        return None
     except ApiUnavailableError as exc:
         st.sidebar.error(str(exc))
         st.sidebar.code("make serve")
@@ -357,7 +366,7 @@ def render_comparison_tab(reports_dir: Path, recommended: str) -> None:
         st.info(text)
 
 
-def main() -> None:
+def _render_page() -> None:
     st.set_page_config(page_title="StackTagger", layout="wide")
     st.title("StackTagger")
     client = app_client.client_from_env()
@@ -372,6 +381,16 @@ def main() -> None:
         render_comparison_tab(app_reports.reports_dir_from_env(), recommended)
     with by_file:
         render_file_tab(client, recommended, health)
+
+
+def main() -> None:
+    """Render the page; an unexpected error is logged and never shown as a Python traceback."""
+    try:
+        _render_page()
+    except Exception:  # Streamlit's own control flow exceptions derive from BaseException
+        logger.exception("unexpected error in the demo")
+        st.error(UNEXPECTED_ERROR)
+        st.button("Réessayer", key="retry-error")
 
 
 main()

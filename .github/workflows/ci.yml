@@ -29,8 +29,8 @@ jobs:
           enable-cache: true
           python-version: "3.11"
       # Pas d'extra dl : la CI teste avec des modèles factices. L'extra app (streamlit)
-      # sert aux tests AppTest de la démo (T11).
-      - run: uv sync --locked --extra dev --extra app
+      # sert aux tests AppTest de la démo (T11), l'extra serve à l'encodeur ONNX (T26).
+      - run: uv sync --locked --extra dev --extra app --extra serve
       - run: uv run pytest -q --cov=stacktagger --cov-report=term-missing --cov-report=xml
 
   regression:
@@ -147,3 +147,76 @@ jobs:
       - name: Logs de l'API en cas d'échec
         if: failure()
         run: docker logs api || true
+
+  # Images Render (T26) : construction seule (aucun push) et démarrage sans accès au Hub.
+  render:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
+      - name: Build de l'image Render de l'API
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
+        with:
+          context: .
+          file: deploy/render/api.Dockerfile
+          tags: stacktagger-render-api:ci
+          push: false
+          load: true
+          cache-from: type=gha,scope=render-api
+          cache-to: type=gha,scope=render-api,mode=max
+      - name: Build de l'image Render de la démo
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
+        with:
+          context: .
+          file: deploy/render/ui.Dockerfile
+          tags: stacktagger-render-ui:ci
+          push: false
+          load: true
+          cache-from: type=gha,scope=render-ui
+          cache-to: type=gha,scope=render-ui,mode=max
+      - name: Contrôles des images (sans torch, non root)
+        run: |
+          for image in stacktagger-render-api:ci stacktagger-render-ui:ci; do
+            docker run --rm "$image" python -c "import importlib.util as u; heavy = [m for m in ('torch', 'transformers', 'sentence_transformers') if u.find_spec(m)]; assert not heavy, heavy"
+            test "$(docker run --rm --entrypoint id "$image" -u)" != "0"
+          done
+      # --network none : aucun appel au Hub possible ; /health est lu depuis le conteneur.
+      - name: API Render sans modèles (démarrage non strict, mode dégradé)
+        run: |
+          docker run -d --init --name render-api --network none \
+            -e STACKTAGGER_MODELS_REPO= -e STACKTAGGER_REQUIRE_HEALTHY=0 \
+            stacktagger-render-api:ci
+          for _ in $(seq 1 60); do
+            state="$(docker inspect -f '{{.State.Health.Status}}' render-api)"
+            [ "$state" = "healthy" ] && break
+            sleep 2
+          done
+          test "$state" = "healthy"
+          docker exec render-api python -c "import json, urllib.request as u; r = u.urlopen('http://127.0.0.1:10000/health', timeout=5); s = json.load(r)['status']; assert r.status == 200 and s == 'degraded', (r.status, s); print(s)"
+          docker stop render-api
+      # Valeur par défaut de l'image (strict) : sans modèles, le conteneur doit sortir en erreur.
+      # 124 (timeout) voudrait dire qu'il est resté en vie.
+      - name: API Render en démarrage strict sans modèles (échec attendu)
+        run: |
+          code=0
+          timeout 300 docker run --name render-api-strict --network none \
+            -e STACKTAGGER_MODELS_REPO= stacktagger-render-api:ci > strict.log 2>&1 || code=$?
+          cat strict.log
+          echo "code de sortie : $code"
+          [ "$code" != "0" ] && [ "$code" != "124" ]
+          grep -q 'Démarrage refusé' strict.log
+      - name: Démo Render (healthy sur $PORT)
+        run: |
+          docker run -d --init --name render-ui --network none -e PORT=10000 stacktagger-render-ui:ci
+          for _ in $(seq 1 60); do
+            state="$(docker inspect -f '{{.State.Health.Status}}' render-ui)"
+            [ "$state" = "healthy" ] && break
+            sleep 2
+          done
+          test "$state" = "healthy"
+          docker stop render-ui
+      - name: Logs des conteneurs Render en cas d'échec
+        if: failure()
+        run: |
+          docker logs render-api || true
+          docker logs render-ui || true
