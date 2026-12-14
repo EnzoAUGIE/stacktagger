@@ -5,12 +5,13 @@ from __future__ import annotations
 import importlib.util
 import logging
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from stacktagger.config import Config
-from stacktagger.hub import publish_onnx
+from stacktagger.hub import publish_artifacts, publish_onnx
 from tests.conftest import REPO_ROOT
 
 SHA = "a" * 40
@@ -115,3 +116,51 @@ def test_script_verify_revision_never_uploads_even_with_push(script, monkeypatch
     monkeypatch.setitem(sys.modules, "huggingface_hub", SimpleNamespace(HfApi=lambda: api))
     assert script.main(["--verify-revision", SHA, "--onnx", "--push"]) == 0
     assert [name for name, _ in api.calls] == ["list_repo_files"]
+
+
+# --- full publication (without --onnx) ---------------------------------------------------------
+
+
+class FullPublishApi(FakeApi):
+    """Records what ``upload_folder`` would send, filtered with the Hub client's own rules."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.uploaded: set[str] = set()
+
+    def create_repo(self, **kwargs):
+        self.calls.append(("create_repo", kwargs))
+
+    def upload_folder(self, **kwargs):
+        from huggingface_hub.utils import filter_repo_objects
+
+        root = Path(kwargs["folder_path"])
+        files = [p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()]
+        self.uploaded |= set(
+            filter_repo_objects(
+                files,
+                allow_patterns=kwargs.get("allow_patterns"),
+                ignore_patterns=kwargs.get("ignore_patterns"),
+            )
+        )
+        return super().upload_folder(**kwargs)
+
+
+@pytest.mark.parametrize("selected", ["model.onnx", "model_int8.onnx"])
+def test_full_publication_never_uploads_the_rejected_graph(exported, selected):
+    onnx = exported.encoder.onnx.model_copy(update={"file": selected})
+    cfg = exported.model_copy(
+        update={"encoder": exported.encoder.model_copy(update={"onnx": onnx})}
+    )
+    rejected = ({"model.onnx", "model_int8.onnx"} - {selected}).pop()
+    folder = "minilm_linear/encoder/onnx"
+    (cfg.paths.models_dir / folder / "model.onnx.bak").write_bytes(b"x")  # any stray file
+    kept = {f"{folder}/onnx_encoder.json", f"{folder}/{selected}"}
+
+    dry_run = publish_artifacts(cfg, ["minilm_linear"], similarity=False, repo_id="o/m")
+    assert _relative(cfg, dry_run) == kept
+
+    api = FullPublishApi()
+    publish_artifacts(cfg, ["minilm_linear"], similarity=False, repo_id="o/m", push=True, api=api)
+    assert {name for name in api.uploaded if name.startswith(folder)} == kept
+    assert f"{folder}/{rejected}" not in api.uploaded

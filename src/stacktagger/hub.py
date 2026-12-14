@@ -110,15 +110,34 @@ def fetch_artifacts(
 # --- Publication ---------------------------------------------------------------------------
 
 
+def _unpublished_onnx(cfg: Config) -> list[str]:
+    """Files of the ONNX folder that no publication may upload (paths under ``models/``).
+
+    Everything but what ``onnx_artifacts`` names: in particular the graph rejected by the parity
+    check (``make export-onnx`` leaves it next to the selected one).
+    """
+    root = cfg.paths.models_dir
+    folder = root / MiniLMLinearModel.name / ENCODER_DIR / ONNX_DIR
+    wanted = set(onnx_artifacts(cfg))
+    names = (p.relative_to(root).as_posix() for p in folder.rglob("*") if p.is_file())
+    return sorted(name for name in names if name not in wanted)
+
+
 def list_artifacts(cfg: Config, models: Sequence[str], *, similarity: bool) -> list[Path]:
     """Files under ``models_dir`` that a publication of ``models`` would upload (sorted)."""
     root = cfg.paths.models_dir
     folders = list(models) + ([_similarity_dir(cfg)] if similarity else [])
+    unpublished = set(_unpublished_onnx(cfg))
     files: list[Path] = []
     for folder in folders:
         for path in (root / folder).rglob("*"):
             parts = path.relative_to(root).parts
-            if path.is_file() and "checkpoints" not in parts and path.suffix != ".tmp":
+            if (
+                path.is_file()
+                and "checkpoints" not in parts
+                and path.suffix != ".tmp"
+                and "/".join(parts) not in unpublished
+            ):
                 files.append(path)
     return sorted(files)
 
@@ -210,7 +229,7 @@ def publish_artifacts(
         repo_type="model",
         folder_path=str(cfg.paths.models_dir),
         allow_patterns=artifact_patterns(cfg, models, similarity=similarity),
-        ignore_patterns=IGNORE_PATTERNS,
+        ignore_patterns=IGNORE_PATTERNS + _unpublished_onnx(cfg),
         commit_message="Publication des modèles StackTagger",
     )
     with tempfile.TemporaryDirectory() as tmp:
