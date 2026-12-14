@@ -190,26 +190,28 @@ docker run -d --init --no-healthcheck --memory=512m --memory-swap=512m --cpus=0.
   -p 127.0.0.1:10000:10000 stacktagger-render-api:local
 ```
 
-Mesures du 14 décembre 2026 sur MacBook Air M2 (arm64 natif), Docker 29.10.1. Render exécute probablement les images en amd64 : ces chiffres sont **indicatifs**. La configuration de Render (`minilm_linear` et `naive`) est mesurée en 3 passages indépendants, un conteneur neuf à chaque fois. `--no-healthcheck` évite de compter dans la mémoire le processus Python du HEALTHCHECK, que Render n'utilise pas. Latences : 100 requêtes après 5 de chauffe, en séquence, sur les titres d'exemple de la démo (jamais le Test). <!-- source: reports/render_local.json -->
+Mesures du 14 décembre 2026 sur MacBook Air M2 (arm64 natif), Docker 29.10.1. Render exécute probablement les images en amd64 : ces chiffres sont **indicatifs**. La configuration de Render (`minilm_linear` et `naive`) est mesurée en 3 passages indépendants, un conteneur neuf à chaque fois. `--no-healthcheck` évite de compter dans la mémoire le processus Python du HEALTHCHECK, que Render n'utilise pas. Latences : 100 requêtes après 5 de chauffe, en séquence, sur les titres d'exemple de la démo. Les fichiers sont faits de titres générés (jamais le Test) : 300 titres anglais de 290 à 298 caractères, 64 titres de ponctuation dense de 299 caractères (le plus de tokens possible), puis deux fichiers denses de 32 titres en même temps. <!-- source: reports/render_local.json -->
 
 | Mesure | passage 1 | passage 2 | passage 3 |
 |---|---|---|---|
-| Temps jusqu'au premier `/health` ok | 48.4 s | 51.0 s | 51.1 s |
-| Pic `memory.peak` (cache disque compris) | 425.1 MiB | 424.9 MiB | 423.6 MiB |
-| Mémoire anonyme (maximum des 3 relevés) | 316.3 MiB | 316.4 MiB | 315.8 MiB |
-| Maximum relevé par `docker stats` | 330.8 MiB | 330.7 MiB | 323.3 MiB |
+| Temps jusqu'au premier `/health` ok | 53.8 s | 55.2 s | 55.2 s |
+| Pic `memory.peak` (cache disque compris) | 412.0 MiB | 409.0 MiB | 410.5 MiB |
+| Mémoire anonyme (maximum des relevés) | 267.4 MiB | 268.7 MiB | 270.9 MiB |
+| Maximum relevé par `docker stats` | 316.6 MiB | 313.7 MiB | 315.3 MiB |
 | Conteneur tué (OOM) | non | non | non |
-| `/predict` p50 / p95 (côté client) | 304.3 ms / 405.1 ms | 303.0 ms / 405.9 ms | 305.9 ms / 403.9 ms |
-| `/predict/compare` p50 / p95 | 305.5 ms / 401.4 ms | 299.7 ms / 400.7 ms | 305.2 ms / 405.3 ms |
-| `/similar` p50 / p95 | 206.5 ms / 299.7 ms | 202.4 ms / 301.9 ms | 209.8 ms / 306.0 ms |
-| Fichier de 300 titres (`/predict/file`) | 46.8 s | 45.6 s | 49.2 s |
-| Sonde `/health` pendant ce fichier (délai 5 s), au pire | 175.8 ms | 101.7 ms | 2482.3 ms |
+| `/predict` p50 / p95 (côté client) | 303.1 ms / 403.0 ms | 309.1 ms / 491.6 ms | 304.9 ms / 408.8 ms |
+| `/predict/compare` p50 / p95 | 303.9 ms / 404.8 ms | 304.7 ms / 404.5 ms | 304.8 ms / 402.8 ms |
+| `/similar` p50 / p95 | 205.3 ms / 301.0 ms | 204.0 ms / 301.8 ms | 205.7 ms / 303.4 ms |
+| Fichier de 300 titres longs (`/predict/file`) | 295.3 s | 273.4 s | 275.5 s |
+| Fichier de 64 titres denses | 228.3 s | 213.8 s | 212.5 s |
+| Deux fichiers de 32 titres denses simultanés | 213.3 s | 212.6 s | 215.2 s |
+| Sonde `/health` pendant le fichier de 300 titres (délai 5 s), au pire | 193.7 ms | 199.0 ms | 298.7 ms |
 
 <!-- source: reports/render_local.json#passes -->
 
-**Critère mémoire : atteint** (aucun OOM et mémoire anonyme < 400 MiB sur les 3 passages, `memory.peak` < 480 MiB sur au moins 2). La comparaison avec les 3 modèles, qui justifie de ne pas servir `tfidf_linear`, est dans l'[ADR 0006](adr/0006-render-et-onnx.md) et dans la clé `history` du rapport. Le fichier mesuré répète des titres courts : un fichier de titres longs n'a pas été mesuré. <!-- source: reports/render_local.json -->
+**Critère mémoire : atteint** (aucun OOM et mémoire anonyme < 400 MiB sur les 3 passages, `memory.peak` < 480 MiB sur au moins 2). La comparaison avec les 3 modèles, qui justifie de ne pas servir `tfidf_linear`, est dans l'[ADR 0006](adr/0006-render-et-onnx.md) et dans la clé `history` du rapport. Un fichier de 300 titres denses n'a pas été mesuré. <!-- source: reports/render_local.json -->
 
-Démo (UI) sous les mêmes limites (passage 1) : `/_stcore/health` répond après 55.1 s, pic de 65.8 MiB **sans session ouverte**. Une session jouée par un script, depuis un second conteneur sans limite, contre l'API mesurée : statut « ok », les 2 modèles affichés, aucune erreur ni trace. <!-- source: reports/render_local.json#passes -->
+Démo (UI) sous les mêmes limites (passage 1) : `/_stcore/health` répond après 50.9 s, pic de 68.7 MiB **sans session ouverte**. Une session jouée par un script, depuis un second conteneur sans limite, contre l'API mesurée : statut « ok », les 2 modèles affichés, aucune erreur ni trace. <!-- source: reports/render_local.json#passes -->
 
 **Non mesuré** : le téléchargement des modèles depuis le Hub dans le conteneur (temps et mémoire), le réveil réel sur Render, la mémoire de l'UI avec des navigateurs connectés.
 
@@ -220,6 +222,9 @@ Démo (UI) sous les mêmes limites (passage 1) : `/_stcore/health` répond aprè
 | Modèles servis | `minilm_linear`, `naive` | `STACKTAGGER_ENABLE_TFIDF=1` ajoute `tfidf_linear` (non mesuré avec les réglages actuels ; le pic avec 3 modèles atteignait 512 Mo) |
 | Titres par fichier ou lot | 300 (1000 en local) | `STACKTAGGER_MAX_BATCH_TITLES` ou `max_batch_titles` de `serving.yaml` |
 | Titres par appel au modèle | 64 | `batch_chunk_size` de `serving.yaml` |
+| Tokens (padding compris) par inférence ONNX | 1024 | `encoder.onnx.max_batch_tokens` de `configs/config.yaml` (à remesurer) |
+| Arène mémoire d'ONNX Runtime | coupée | `encoder.onnx.cpu_mem_arena` |
+| Seuil mmap de glibc | 131072 octets | `MALLOC_MMAP_THRESHOLD_` dans `deploy/render/api.Dockerfile` |
 
 ### Dépannage Render
 
@@ -232,6 +237,7 @@ Démo (UI) sous les mêmes limites (passage 1) : `/_stcore/health` répond aprè
 | La démo affiche « API injoignable » à une adresse ancienne | `API_URL` n'est demandée qu'à la création du Blueprint | la corriger dans Environment du service `stacktagger-ui` |
 | La démo reste sur « L'API se réveille » | réveil, téléchargement puis chargement à 0,1 CPU, qui peuvent dépasser le délai de 90 s de l'UI | patienter puis « Réessayer » |
 | « Trop de titres : 300 au maximum par lot. » | limite de Render (0,1 CPU) | découper le fichier, ou relever `STACKTAGGER_MAX_BATCH_TITLES` (à remesurer) |
+| « Le traitement de ce fichier dépasse le délai d'attente » | fichier de titres longs, à 0,1 CPU (délai de l'UI : 600 s) | réduire le nombre de lignes et attendre la fin du calcul précédent |
 
 ## Hugging Face Spaces (T24) : alternative payante
 

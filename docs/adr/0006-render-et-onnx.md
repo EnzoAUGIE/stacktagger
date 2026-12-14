@@ -11,6 +11,7 @@ Les Hugging Face Spaces de T24 sont devenus payants (erreur 402). Il faut un aut
 5. **Render sert `minilm_linear` et `naive`, sans `tfidf_linear`.** `STACKTAGGER_ENABLE_TFIDF=1` le réactive ; `render.yaml` le désactive explicitement (`0`). En local, `configs/serving.yaml` est inchangé sur ce point : `tfidf_linear` reste le repli de l'ADR 0005.
 6. **Fichier de titres limité à 300 lignes sur Render, 1000 en local** (`max_batch_titles`, remplaçable par `STACKTAGGER_MAX_BATCH_TITLES`), et lot prédit par paquets de 64 (`batch_chunk_size`).
 7. **Un thread par bibliothèque de calcul** (ONNX Runtime, OMP, MKL, OpenBLAS, tokenizers) et `MALLOC_ARENA_MAX=2`.
+8. **La mémoire d'une inférence est bornée** (voir plus bas) : budget de 1024 tokens avec padding (`encoder.onnx.max_batch_tokens`), une seule inférence à la fois, arène d'ONNX Runtime coupée (`encoder.onnx.cpu_mem_arena`) et `MALLOC_MMAP_THRESHOLD_=131072`.
 
 ## Pourquoi `tfidf_linear` n'est pas servi
 
@@ -23,22 +24,30 @@ Deux premiers passages, 3 modèles contre la même API sans `tfidf_linear`, sous
 | `/predict/compare` p50, 3 modèles | 2796.8 ms | 2807.1 ms |
 | `/predict/compare` p50, sans `tfidf_linear` | 301.4 ms | 302.3 ms |
 
-Avec les 3 modèles, le pic atteint la limite du conteneur aux deux passages. Sans `tfidf_linear`, il a été de 491.1 MiB au premier passage et de 433.9 MiB au second : retirer ce modèle ne suffisait pas à garantir une marge, d'où les réglages 6 et 7. `/predict/compare`, qu'appelle le premier onglet de la démo, est aussi bien plus rapide sans lui. <!-- source: reports/render_local.json#history -->
+Avec les 3 modèles, le pic atteint la limite du conteneur aux deux passages. Sans `tfidf_linear`, il a été de 491.1 MiB au premier passage et de 433.9 MiB au second : retirer ce modèle ne suffisait pas à garantir une marge, d'où les réglages 6 à 8. `/predict/compare`, qu'appelle le premier onglet de la démo, est aussi bien plus rapide sans lui. <!-- source: reports/render_local.json#history -->
+
+## Pourquoi borner la mémoire d'une inférence
+
+Borner un paquet en nombre de titres ne suffisait pas : un paquet est complété (padding) jusqu'à son titre le plus long, et les activations croissent avec le carré de cette longueur. Un fichier de 64 titres valides de ponctuation dense tuait le conteneur (OOM), alors que la mesure, faite avec des titres courts, ne le voyait pas.
+
+Les trois réglages ont été essayés un par un dans le conteneur limité, et chacun est nécessaire : sans budget de tokens, l'OOM subsiste ; sans le seuil mmap fixe, glibc garde la mémoire des inférences passées et la mémoire anonyme frôle la limite du critère ; avec l'arène d'ONNX Runtime, elle reste nettement plus haute. Le seul autre changement est le découpage des inférences : les scores sont identiques.
 
 ## Mémoire de la configuration retenue
 
-Critère : aucun OOM et mémoire anonyme < 400 MiB sur 3 passages indépendants (conteneur neuf à chaque fois), `memory.peak` < 480 MiB sur au moins 2 passages. **Atteint.** Mesures locales arm64 du 14 décembre 2026. <!-- source: reports/render_local.json#passes -->
+Critère : aucun OOM et mémoire anonyme < 400 MiB sur 3 passages indépendants (conteneur neuf à chaque fois), `memory.peak` < 480 MiB sur au moins 2 passages. **Atteint.** Chaque passage envoie un fichier de 300 titres anglais de 290 à 298 caractères, un fichier de 64 titres de ponctuation dense de 299 caractères, puis deux fichiers denses de 32 titres en même temps. Mesures locales arm64 du 14 décembre 2026. <!-- source: reports/render_local.json#passes -->
 
 | | passage 1 | passage 2 | passage 3 |
 |---|---|---|---|
-| `memory.peak` | 425.1 MiB | 424.9 MiB | 423.6 MiB |
-| Mémoire anonyme (maximum des 3 relevés) | 316.3 MiB | 316.4 MiB | 315.8 MiB |
+| `memory.peak` | 412.0 MiB | 409.0 MiB | 410.5 MiB |
+| Mémoire anonyme (maximum des relevés) | 267.4 MiB | 268.7 MiB | 270.9 MiB |
 | OOM | aucun | aucun | aucun |
-| Fichier de 300 titres | 46.8 s | 45.6 s | 49.2 s |
+| Fichier de 300 titres longs | 295.3 s | 273.4 s | 275.5 s |
+| Fichier de 64 titres denses | 228.3 s | 213.8 s | 212.5 s |
+| Deux fichiers denses simultanés | 213.3 s | 212.6 s | 215.2 s |
 
 <!-- source: reports/render_local.json#passes -->
 
-La mémoire anonyme est relevée après le démarrage, après les requêtes et après le fichier : ce n'est pas un pic continu. Le fichier mesuré répète les titres d'exemple de la démo, qui sont courts : un fichier de titres proches de 300 caractères n'a pas été mesuré.
+Les deux fichiers simultanés ne doublent pas le pic : il reste celui atteint avant eux, à peu de chose près. La mémoire anonyme est relevée après le démarrage, après les requêtes et après chaque fichier : ce n'est pas un pic continu. Un fichier de 300 titres denses n'a pas été mesuré (trop long à 0,1 CPU).
 
 ## Options écartées
 
@@ -53,8 +62,10 @@ La mémoire anonyme est relevée après le démarrage, après les requêtes et a
 ## Conséquences
 
 - La comparaison de la démo en ligne ne montre que `minilm_linear` et `naive`. L'onglet des métriques Test garde tous les modèles.
-- Après une veille, le premier visiteur attend le Réveil : redémarrage par Render, téléchargement, puis chargement des modèles (48.4 à 51.1 s en local à 0,1 CPU, téléchargement non compris). Cela peut dépasser le délai de 90 s de l'UI, qui propose alors « Réessayer ». <!-- source: reports/render_local.json#passes -->
-- Un fichier de plus de 300 titres est refusé (413, message affiché par la démo). Le délai de l'UI pour un fichier (180 s) reste au-dessus des durées mesurées pour 300 titres.
+- Après une veille, le premier visiteur attend le Réveil : redémarrage par Render, téléchargement, puis chargement des modèles (53.8 à 55.2 s en local à 0,1 CPU, téléchargement non compris). Cela peut dépasser le délai de 90 s de l'UI, qui propose alors « Réessayer ». <!-- source: reports/render_local.json#passes -->
+- Un fichier de plus de 300 titres est refusé (413, message affiché par la démo).
+- Des titres longs sont lents à 0,1 CPU : 300 titres anglais longs prennent jusqu'à 295.3 s. Le délai de l'UI pour un fichier passe à 600 s ; au-delà, la démo demande de réduire le nombre de lignes. Un fichier de 300 titres denses le dépasserait probablement. <!-- source: reports/render_local.json#passes -->
+- Les inférences passent une par une : une requête unitaire reçue pendant un fichier attend la fin de l'inférence en cours, et deux fichiers simultanés se partagent le CPU (chacun dure environ deux fois plus longtemps). Ce cas n'a pas été mesuré avec deux fichiers de 300 titres.
 - Chaque nouvelle publication de modèles demande de mettre à jour la révision dans `render.yaml`.
 - Après un réentraînement de l'encodeur, il faut réexporter l'ONNX et rejouer la Parité.
 - Les chiffres viennent d'une machine arm64 ; Render tourne probablement en amd64.

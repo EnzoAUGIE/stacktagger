@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "generated_at": "2026-12-14T14:20:09Z",
+  "generated_at": "2026-12-14T15:50:54Z",
   "script": "scripts/measure_render.py",
   "machine": {
     "platform": "macOS-27.0.1-arm64-arm-64bit",
@@ -11,11 +11,11 @@
   "images": {
     "api": {
       "tag": "stacktagger-render-api:local",
-      "id": "sha256:525e5ae75cf4867859cc0342e54c70ecf265cb49b5aaa00337938788856073a3"
+      "id": "sha256:476cb77e981d7e24248a9d578295ff7ebfc0b4bd745f09aeaec798486039f09b"
     },
     "ui": {
       "tag": "stacktagger-render-ui:local",
-      "id": "sha256:5fb13bba270cd90a6e17e1178cdb510f327c008bee44038ebbc654e15dea670a"
+      "id": "sha256:c855798bd3cf74ac32316d643d1283d56179982975010da66f6d356d57cd91e3"
     }
   },
   "limits": {
@@ -35,14 +35,19 @@
     "n_runs": 100,
     "requests": "sequential, back to back, titles of the demo examples"
   },
-  "batch_protocol": "one .txt file of max_batch_titles lines (the demo examples, repeated) to /predict/file",
-  "memory_method": "memory_peak_mib: /sys/fs/cgroup/memory.peak (page cache included); docker_stats: polled docker stats (inactive file cache excluded); anon: memory.stat read after startup, after the latency requests and after the file (maximum of the three, not a continuous peak). 1 MiB = 1048576 bytes.",
+  "batch_protocol": {
+    "largest_batch": "max_batch_titles English titles of up to 299 characters",
+    "dense_batch": "64 punctuation titles of 299 characters (not max_batch_titles: too slow at this CPU)",
+    "concurrent_batches": "two files of 32 dense titles at once",
+    "route": "/predict/file, one .txt file"
+  },
+  "memory_method": "memory_peak_mib: /sys/fs/cgroup/memory.peak (page cache included); docker_stats: polled docker stats (inactive file cache excluded); anon: memory.stat read after startup, after the latency requests and after each file stage (maximum of these, not a continuous peak). 1 MiB = 1048576 bytes.",
   "passes": [
     {
       "pass": 1,
-      "command": "docker run -d --init --no-healthcheck --name render-measure-api-21767 --memory=512m --memory-swap=512m --cpus=0.1 -e PORT=10000 -e STACKTAGGER_MODELS_REPO= -e STACKTAGGER_ENABLE_TFIDF=0 -v $PWD/models:/app/models:ro --network render-measure-21767 -p 127.0.0.1:10000:10000 stacktagger-render-api:local",
-      "container_id": "32c7fe41b0fa",
-      "health_seconds": 48.4,
+      "command": "docker run -d --init --no-healthcheck --name render-measure-api-44343 --memory=512m --memory-swap=512m --cpus=0.1 -e PORT=10000 -e STACKTAGGER_MODELS_REPO= -e STACKTAGGER_ENABLE_TFIDF=0 -v $PWD/models:/app/models:ro --network render-measure-44343 -p 127.0.0.1:10000:10000 stacktagger-render-api:local",
+      "container_id": "dab3bc80e307",
+      "health_seconds": 53.8,
       "health": {
         "status": "ok",
         "default_model": "minilm_linear",
@@ -53,48 +58,70 @@
         "models_unavailable": {},
         "similarity_available": true
       },
-      "memory_peak_mib_after_startup": 408.1,
       "predict": {
         "client_ms": {
-          "p50": 304.3,
-          "p95": 405.1
+          "p50": 303.1,
+          "p95": 403.0
         },
         "server_latency_ms": {
-          "p50": 290.9,
-          "p95": 391.8
+          "p50": 293.5,
+          "p95": 391.9
         }
       },
       "predict_compare": {
         "client_ms": {
-          "p50": 305.5,
-          "p95": 401.4
+          "p50": 303.9,
+          "p95": 404.8
         }
       },
       "similar": {
         "client_ms": {
-          "p50": 206.5,
-          "p95": 299.7
+          "p50": 205.3,
+          "p95": 301.0
         },
         "server_latency_ms": {
-          "p50": 197.1,
-          "p95": 289.0
+          "p50": 197.2,
+          "p95": 291.4
         }
       },
-      "memory_peak_mib_after_requests": 408.1,
       "largest_batch": {
         "route": "/predict/file",
         "n_titles": 300,
         "n_titles_answered": 300,
+        "title_chars": [
+          290,
+          298
+        ],
         "status": 200,
-        "seconds": 46.8,
+        "seconds": 295.3,
         "health_probe_meanwhile": {
           "timeout_s": 5.0,
-          "n_ok": 10,
+          "n_ok": 58,
           "n_failed": 0,
-          "max_ok_ms": 175.8
+          "max_ok_ms": 193.7
         }
       },
-      "memory_peak_mib": 425.1,
+      "dense_batch": {
+        "route": "/predict/file",
+        "n_titles": 64,
+        "n_titles_answered": 64,
+        "title_chars": [
+          299,
+          299
+        ],
+        "status": 200,
+        "seconds": 228.3
+      },
+      "concurrent_batches": {
+        "n_files": 2,
+        "n_titles_each": 32,
+        "statuses": [
+          200,
+          200
+        ],
+        "seconds": 213.3
+      },
+      "memory_peak_mib": 412.0,
       "over_limit_file": {
         "n_titles": 301,
         "status": 413,
@@ -102,8 +129,8 @@
       },
       "oom_kill_events": 0,
       "ui": {
-        "health_seconds": 55.1,
-        "memory_peak_mib_server_without_session": 65.8,
+        "health_seconds": 50.9,
+        "memory_peak_mib_server_without_session": 68.7,
         "oom_killed": false,
         "scripted_session": {
           "exceptions": 0,
@@ -119,34 +146,49 @@
       },
       "memory_stat_mib": {
         "after_startup": {
-          "anon": 289.2,
-          "file": 94.2
+          "anon": 261.1,
+          "file": 99.6
         },
         "after_requests": {
-          "anon": 289.7,
-          "file": 94.4
+          "anon": 261.6,
+          "file": 99.6
         },
         "after_batch": {
-          "anon": 316.3,
-          "file": 94.4
+          "anon": 263.8,
+          "file": 99.6
+        },
+        "after_dense": {
+          "anon": 267.1,
+          "file": 97.9
+        },
+        "after_concurrent": {
+          "anon": 267.4,
+          "file": 97.9
         }
       },
-      "memory_anon_max_mib": 316.3,
+      "memory_peak_mib_by_stage": {
+        "after_startup": 410.5,
+        "after_requests": 410.5,
+        "after_batch": 410.5,
+        "after_dense": 412.0,
+        "after_concurrent": 412.0
+      },
+      "memory_anon_max_mib": 267.4,
       "running_at_the_end": true,
       "oom_killed": false,
       "hub_download_skipped": true,
       "inconsistent_version_warning": false,
       "docker_stats": {
-        "max_mib": 330.8,
-        "n_samples": 106,
+        "max_mib": 316.6,
+        "n_samples": 411,
         "mean_interval_s": 2.27
       }
     },
     {
       "pass": 2,
-      "command": "docker run -d --init --no-healthcheck --name render-measure-api-21767 --memory=512m --memory-swap=512m --cpus=0.1 -e PORT=10000 -e STACKTAGGER_MODELS_REPO= -e STACKTAGGER_ENABLE_TFIDF=0 -v $PWD/models:/app/models:ro --network render-measure-21767 -p 127.0.0.1:10000:10000 stacktagger-render-api:local",
-      "container_id": "624e2da4f6a5",
-      "health_seconds": 51.0,
+      "command": "docker run -d --init --no-healthcheck --name render-measure-api-44343 --memory=512m --memory-swap=512m --cpus=0.1 -e PORT=10000 -e STACKTAGGER_MODELS_REPO= -e STACKTAGGER_ENABLE_TFIDF=0 -v $PWD/models:/app/models:ro --network render-measure-44343 -p 127.0.0.1:10000:10000 stacktagger-render-api:local",
+      "container_id": "ba30bedd33eb",
+      "health_seconds": 55.2,
       "health": {
         "status": "ok",
         "default_model": "minilm_linear",
@@ -157,48 +199,70 @@
         "models_unavailable": {},
         "similarity_available": true
       },
-      "memory_peak_mib_after_startup": 407.8,
       "predict": {
         "client_ms": {
-          "p50": 303.0,
-          "p95": 405.9
+          "p50": 309.1,
+          "p95": 491.6
         },
         "server_latency_ms": {
-          "p50": 292.5,
-          "p95": 312.7
+          "p50": 296.6,
+          "p95": 394.2
         }
       },
       "predict_compare": {
         "client_ms": {
-          "p50": 299.7,
-          "p95": 400.7
+          "p50": 304.7,
+          "p95": 404.5
         }
       },
       "similar": {
         "client_ms": {
-          "p50": 202.4,
-          "p95": 301.9
+          "p50": 204.0,
+          "p95": 301.8
         },
         "server_latency_ms": {
-          "p50": 193.8,
-          "p95": 206.4
+          "p50": 197.3,
+          "p95": 292.6
         }
       },
-      "memory_peak_mib_after_requests": 407.8,
       "largest_batch": {
         "route": "/predict/file",
         "n_titles": 300,
         "n_titles_answered": 300,
+        "title_chars": [
+          290,
+          298
+        ],
         "status": 200,
-        "seconds": 45.6,
+        "seconds": 273.4,
         "health_probe_meanwhile": {
           "timeout_s": 5.0,
-          "n_ok": 9,
+          "n_ok": 54,
           "n_failed": 0,
-          "max_ok_ms": 101.7
+          "max_ok_ms": 199.0
         }
       },
-      "memory_peak_mib": 424.9,
+      "dense_batch": {
+        "route": "/predict/file",
+        "n_titles": 64,
+        "n_titles_answered": 64,
+        "title_chars": [
+          299,
+          299
+        ],
+        "status": 200,
+        "seconds": 213.8
+      },
+      "concurrent_batches": {
+        "n_files": 2,
+        "n_titles_each": 32,
+        "statuses": [
+          200,
+          200
+        ],
+        "seconds": 212.6
+      },
+      "memory_peak_mib": 409.0,
       "over_limit_file": {
         "n_titles": 301,
         "status": 413,
@@ -207,34 +271,49 @@
       "oom_kill_events": 0,
       "memory_stat_mib": {
         "after_startup": {
-          "anon": 289.4,
-          "file": 94.0
+          "anon": 262.4,
+          "file": 94.5
         },
         "after_requests": {
-          "anon": 289.8,
-          "file": 94.0
+          "anon": 263.6,
+          "file": 94.5
         },
         "after_batch": {
-          "anon": 316.4,
-          "file": 94.0
+          "anon": 265.1,
+          "file": 94.5
+        },
+        "after_dense": {
+          "anon": 268.5,
+          "file": 94.5
+        },
+        "after_concurrent": {
+          "anon": 268.7,
+          "file": 94.5
         }
       },
-      "memory_anon_max_mib": 316.4,
+      "memory_peak_mib_by_stage": {
+        "after_startup": 407.0,
+        "after_requests": 407.0,
+        "after_batch": 407.0,
+        "after_dense": 408.0,
+        "after_concurrent": 409.0
+      },
+      "memory_anon_max_mib": 268.7,
       "running_at_the_end": true,
       "oom_killed": false,
       "hub_download_skipped": true,
       "inconsistent_version_warning": false,
       "docker_stats": {
-        "max_mib": 330.7,
-        "n_samples": 81,
-        "mean_interval_s": 2.27
+        "max_mib": 313.7,
+        "n_samples": 373,
+        "mean_interval_s": 2.28
       }
     },
     {
       "pass": 3,
-      "command": "docker run -d --init --no-healthcheck --name render-measure-api-21767 --memory=512m --memory-swap=512m --cpus=0.1 -e PORT=10000 -e STACKTAGGER_MODELS_REPO= -e STACKTAGGER_ENABLE_TFIDF=0 -v $PWD/models:/app/models:ro --network render-measure-21767 -p 127.0.0.1:10000:10000 stacktagger-render-api:local",
-      "container_id": "04e4bedd1447",
-      "health_seconds": 51.1,
+      "command": "docker run -d --init --no-healthcheck --name render-measure-api-44343 --memory=512m --memory-swap=512m --cpus=0.1 -e PORT=10000 -e STACKTAGGER_MODELS_REPO= -e STACKTAGGER_ENABLE_TFIDF=0 -v $PWD/models:/app/models:ro --network render-measure-44343 -p 127.0.0.1:10000:10000 stacktagger-render-api:local",
+      "container_id": "09efae226ff6",
+      "health_seconds": 55.2,
       "health": {
         "status": "ok",
         "default_model": "minilm_linear",
@@ -245,48 +324,70 @@
         "models_unavailable": {},
         "similarity_available": true
       },
-      "memory_peak_mib_after_startup": 407.7,
       "predict": {
         "client_ms": {
-          "p50": 305.9,
-          "p95": 403.9
+          "p50": 304.9,
+          "p95": 408.8
         },
         "server_latency_ms": {
-          "p50": 294.5,
-          "p95": 392.4
+          "p50": 294.6,
+          "p95": 310.3
         }
       },
       "predict_compare": {
         "client_ms": {
-          "p50": 305.2,
-          "p95": 405.3
+          "p50": 304.8,
+          "p95": 402.8
         }
       },
       "similar": {
         "client_ms": {
-          "p50": 209.8,
-          "p95": 306.0
+          "p50": 205.7,
+          "p95": 303.4
         },
         "server_latency_ms": {
           "p50": 197.1,
-          "p95": 295.5
+          "p95": 292.4
         }
       },
-      "memory_peak_mib_after_requests": 407.7,
       "largest_batch": {
         "route": "/predict/file",
         "n_titles": 300,
         "n_titles_answered": 300,
+        "title_chars": [
+          290,
+          298
+        ],
         "status": 200,
-        "seconds": 49.2,
+        "seconds": 275.5,
         "health_probe_meanwhile": {
           "timeout_s": 5.0,
-          "n_ok": 10,
+          "n_ok": 54,
           "n_failed": 0,
-          "max_ok_ms": 2482.3
+          "max_ok_ms": 298.7
         }
       },
-      "memory_peak_mib": 423.6,
+      "dense_batch": {
+        "route": "/predict/file",
+        "n_titles": 64,
+        "n_titles_answered": 64,
+        "title_chars": [
+          299,
+          299
+        ],
+        "status": 200,
+        "seconds": 212.5
+      },
+      "concurrent_batches": {
+        "n_files": 2,
+        "n_titles_each": 32,
+        "statuses": [
+          200,
+          200
+        ],
+        "seconds": 215.2
+      },
+      "memory_peak_mib": 410.5,
       "over_limit_file": {
         "n_titles": 301,
         "status": 413,
@@ -295,27 +396,42 @@
       "oom_kill_events": 0,
       "memory_stat_mib": {
         "after_startup": {
-          "anon": 288.8,
+          "anon": 262.4,
           "file": 94.0
         },
         "after_requests": {
-          "anon": 289.2,
+          "anon": 263.8,
           "file": 94.0
         },
         "after_batch": {
-          "anon": 315.8,
+          "anon": 265.8,
+          "file": 94.0
+        },
+        "after_dense": {
+          "anon": 269.4,
+          "file": 94.0
+        },
+        "after_concurrent": {
+          "anon": 270.9,
           "file": 94.0
         }
       },
-      "memory_anon_max_mib": 315.8,
+      "memory_peak_mib_by_stage": {
+        "after_startup": 406.3,
+        "after_requests": 406.3,
+        "after_batch": 406.3,
+        "after_dense": 408.5,
+        "after_concurrent": 410.5
+      },
+      "memory_anon_max_mib": 270.9,
       "running_at_the_end": true,
       "oom_killed": false,
       "hub_download_skipped": true,
       "inconsistent_version_warning": false,
       "docker_stats": {
-        "max_mib": 323.3,
-        "n_samples": 86,
-        "mean_interval_s": 2.27
+        "max_mib": 315.3,
+        "n_samples": 374,
+        "mean_interval_s": 2.28
       }
     }
   ],

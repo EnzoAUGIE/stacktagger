@@ -259,6 +259,8 @@ def test_the_measured_configuration_meets_the_memory_criterion():
     for one_pass in report["passes"]:
         assert one_pass["health"]["models_loaded"] == served
         assert one_pass["largest_batch"]["n_titles_answered"] == limit
+        assert one_pass["largest_batch"]["title_chars"][0] >= 290
+        assert one_pass["dense_batch"]["n_titles_answered"] == one_pass["dense_batch"]["n_titles"]
 
 
 def test_the_demo_waits_longer_than_the_largest_file_measured_on_render():
