@@ -57,7 +57,7 @@ search:                             # encodeur : celui de models.minilm_linear (
 encoder:                            # exécution de l'encodeur MiniLM (T26)
   backend: torch                    # torch | onnx ; surchargé par STACKTAGGER_ENCODER_BACKEND
   onnx:
-    file: model.onnx                # décidé par la parité (reports/onnx_parity.json)
+    file: model.onnx                # fp32 : int8 hors tolérance (reports/onnx_parity.json)
     opset: 17                       # export TorchScript (make export-onnx)
     intra_op_threads: 1
     max_micro_f1_delta: 0.002       # |micro-F1 Val ONNX - torch| maximal

@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -221,13 +220,9 @@ def test_main_succeeds_with_a_faithful_export(project, monkeypatch):
     assert project.paths.onnx_parity.is_file()
 
 
-REAL_REPORT = Path(load_config(REAL_CONFIG_PATH).paths.onnx_parity)
-
-
-@pytest.mark.skipif(not REAL_REPORT.exists(), reason="parity not run yet (make onnx-parity)")
 def test_the_configured_graph_is_the_one_the_parity_selected():
     cfg = load_config(REAL_CONFIG_PATH)
-    report = json.loads(REAL_REPORT.read_text(encoding="utf-8"))
+    report = json.loads(cfg.paths.onnx_parity.read_text(encoding="utf-8"))
     assert report["split"] == "val"
     assert report["criterion"]["max_delta"] == cfg.encoder.onnx.max_micro_f1_delta
     assert report["decision"]["selected_file"] == cfg.encoder.onnx.file
