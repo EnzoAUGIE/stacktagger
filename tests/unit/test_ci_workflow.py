@@ -26,3 +26,8 @@ def test_test_job_installs_the_app_extra_but_not_dl():
 @pytest.mark.parametrize("job", ["lint", "regression"])
 def test_lint_and_regression_jobs_keep_the_dev_extra_only(job):
     assert _sync_commands(job) == ["uv sync --locked --extra dev"]
+
+
+def test_ci_has_exactly_the_four_jobs():
+    workflow = yaml.safe_load(CI_WORKFLOW.read_text(encoding="utf-8"))
+    assert set(workflow["jobs"]) == {"lint", "test", "regression", "docker"}

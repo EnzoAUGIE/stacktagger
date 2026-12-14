@@ -2662,6 +2662,7 @@ dev = [
 ]
 dl = [
     { name = "accelerate" },
+    { name = "huggingface-hub" },
     { name = "sentence-transformers" },
     { name = "torch" },
     { name = "transformers" },
@@ -2678,6 +2679,7 @@ requires-dist = [
     { name = "bertopic", marker = "extra == 'extra'" },
     { name = "fastapi" },
     { name = "httpx", marker = "extra == 'dev'" },
+    { name = "huggingface-hub", marker = "extra == 'dl'", specifier = ">=0.36.2" },
     { name = "ipykernel", marker = "extra == 'dev'" },
     { name = "iterative-stratification" },
     { name = "matplotlib" },

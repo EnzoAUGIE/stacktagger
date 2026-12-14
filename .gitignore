@@ -37,3 +37,4 @@ REVIEW.md
 mlflow.db
 .env.*
 !.env.example
+/build/

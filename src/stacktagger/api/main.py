@@ -13,13 +13,14 @@ from __future__ import annotations
 
 import logging
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
 from typing import Annotated
 
 import uvicorn
 from fastapi import FastAPI, File, Form, Request, Response, UploadFile
 from fastapi.concurrency import run_in_threadpool
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from stacktagger.api.dependencies import (
@@ -73,8 +74,14 @@ async def _upload_error(request: Request, exc: Exception) -> JSONResponse:
     return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
 
 
-def create_app(service: TaggingService | None = None) -> FastAPI:
-    """The API; without ``service``, it is built from the configuration at startup."""
+def create_app(
+    service: TaggingService | None = None, *, cors_origins: Sequence[str] = ()
+) -> FastAPI:
+    """The API; without ``service``, it is built from the configuration at startup.
+
+    ``cors_origins``: browser origins allowed to call the API (``serving.yaml``); empty = no
+    CORS header at all.
+    """
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -120,6 +127,16 @@ def create_app(service: TaggingService | None = None) -> FastAPI:
         paths=LIMITED_PATHS,
         max_body_bytes=lambda: app.state.service.limits.max_body_bytes,
     )
+
+    # Added last = outermost: CORS headers also reach the 413 of the body limit.
+    if cors_origins:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=list(cors_origins),
+            allow_methods=["GET", "POST"],
+            allow_headers=["Content-Type"],
+            allow_credentials=False,
+        )
 
     @app.get("/health", response_model=HealthResponse)
     def health(request: Request) -> HealthResponse:
@@ -178,7 +195,7 @@ def main() -> int:
     serving = load_serving_config(load_config())
     configure_json_logging(serving.log_level)
     uvicorn.run(
-        create_app(),
+        create_app(cors_origins=serving.cors_origins),
         host=serving.host,
         port=serving.port,
         log_level=serving.log_level.lower(),

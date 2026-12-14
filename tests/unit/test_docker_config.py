@@ -133,15 +133,32 @@ def test_mlflow_service_is_behind_a_profile():
 # --- CI -----------------------------------------------------------------------------------
 
 
-def test_docker_job_builds_both_images_without_push():
-    builds = [
+def _builds() -> list[dict[str, Any]]:
+    return [
         step["with"]
         for step in _ci_job("docker")["steps"]
         if step.get("uses", "").startswith("docker/build-push-action")
     ]
+
+
+def test_docker_job_builds_both_images_without_push():
+    builds = [b for b in _builds() if "file" in b]
     assert {b["file"] for b in builds} == {"docker/api.Dockerfile", "docker/app.Dockerfile"}
     assert all(b["push"] is False for b in builds)
     assert all(b["cache-from"].startswith("type=gha") for b in builds)
+
+
+def test_docker_job_builds_the_two_space_images_without_push_from_the_staged_contexts():
+    builds = [b for b in _builds() if "file" not in b]  # the Dockerfile is in the context
+    assert {b["context"] for b in builds} == {
+        "${{ runner.temp }}/hf_spaces/api",
+        "${{ runner.temp }}/hf_spaces/ui",
+    }
+    assert all(b["push"] is False and b["load"] is True for b in builds)
+    runs = "\n".join(step.get("run", "") for step in _ci_job("docker")["steps"])
+    assert 'deploy_hf_spaces.sh stage "$RUNNER_TEMP/hf_spaces"' in runs
+    assert "STACKTAGGER_MODELS_REPO=" in runs and "7860" in runs
+    assert "HF_TOKEN" not in CI_WORKFLOW.read_text(encoding="utf-8")
 
 
 def test_docker_job_checks_degraded_health_without_models():

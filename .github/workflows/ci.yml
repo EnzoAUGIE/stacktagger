@@ -103,6 +103,44 @@ jobs:
           docker logs api > api.log 2>&1
           grep -q 'Application shutdown complete' api.log
           python3 -c "import json; [json.loads(l) for l in open('api.log') if l.strip()]; print('logs JSON ok')"
+      # Spaces Hugging Face (T24) : mêmes contextes que le déploiement, construction seule.
+      - name: Contextes de build des Spaces
+        run: bash scripts/deploy_hf_spaces.sh stage "$RUNNER_TEMP/hf_spaces"
+      - name: Build de l'image du Space API
+        uses: docker/build-push-action@v7
+        with:
+          context: ${{ runner.temp }}/hf_spaces/api
+          tags: stacktagger-space-api:ci
+          push: false
+          load: true
+          cache-from: type=gha,scope=space-api
+          cache-to: type=gha,scope=space-api,mode=max
+      - name: Build de l'image du Space démo
+        uses: docker/build-push-action@v7
+        with:
+          context: ${{ runner.temp }}/hf_spaces/ui
+          tags: stacktagger-space-ui:ci
+          push: false
+          load: true
+          cache-from: type=gha,scope=space-ui
+          cache-to: type=gha,scope=space-ui,mode=max
+      - name: Space API sans modèles (uid non root, mode dégradé sur 7860)
+        run: |
+          test "$(docker run --rm --entrypoint id stacktagger-space-api:ci -u)" != "0"
+          test "$(docker run --rm --entrypoint id stacktagger-space-ui:ci -u)" != "0"
+          docker run -d --init --name space-api -p 7860:7860 -e STACKTAGGER_MODELS_REPO= stacktagger-space-api:ci
+          for _ in $(seq 1 60); do
+            state="$(docker inspect -f '{{.State.Health.Status}}' space-api)"
+            [ "$state" = "healthy" ] && break
+            sleep 2
+          done
+          test "$state" = "healthy"
+          curl -fsS localhost:7860/health | tee space-health.json
+          python3 -c "import json; s = json.load(open('space-health.json'))['status']; assert s == 'degraded', s"
+          docker stop space-api
+      - name: Logs du Space API en cas d'échec
+        if: failure()
+        run: docker logs space-api || true
       - name: Logs de l'API en cas d'échec
         if: failure()
         run: docker logs api || true

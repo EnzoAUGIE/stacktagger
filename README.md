@@ -42,6 +42,28 @@ docker compose up --build
 
 L'API (:8000) et la démo (:8501) tournent dans deux conteneurs ; `models/` et `reports/` sont montés en lecture seule. Sans modèles entraînés, l'API démarre quand même, en Mode dégradé. Détails, profil MLflow et dépannage : [`docs/deployment.md`](docs/deployment.md).
 
+## Déploiement sur Hugging Face Spaces
+
+Deux Spaces Docker : la démo Streamlit et l'API. Les liens sont **actifs après déploiement** (le déploiement est lancé à la main par le propriétaire du compte, jamais par la CI) :
+
+- démo : <https://huggingface.co/spaces/EnzoAUGIE/stacktagger> ;
+- API : <https://huggingface.co/spaces/EnzoAUGIE/stacktagger-api> (service : <https://enzoaugie-stacktagger-api.hf.space>, documentation : `/docs`).
+
+Routes de l'API : `GET /health`, `GET /models`, `POST /predict`, `POST /predict/batch`, `POST /predict/file`, `POST /predict/compare`, `POST /similar`, `GET /docs`. Les modèles ne sont pas dans l'image : ils sont téléchargés au démarrage depuis le dépôt `EnzoAUGIE/stacktagger-models` (Mode dégradé si l'un manque ; DistilBERT n'est pas servi par défaut). Le Space gratuit (CPU) se met en veille : la première requête peut demander une à deux minutes.
+
+```bash
+API=https://enzoaugie-stacktagger-api.hf.space
+curl $API/health
+curl -X POST $API/predict -H 'Content-Type: application/json' \
+  -d '{"title": "How to parse JSON in Python?", "top_k": 3}'
+curl -X POST $API/predict/batch -H 'Content-Type: application/json' \
+  -d '{"titles": ["How to merge two dictionaries in Python?", "jQuery ajax call returns undefined"], "top_k": 3}'
+curl -X POST $API/predict/file -F 'file=@data/examples/titles_example.csv;type=text/csv' -F 'top_k=3'
+curl -X POST $API/similar -H 'Content-Type: application/json' -d '{"title": "parse json python", "k": 3}'
+```
+
+Prérequis, commandes de publication et de déploiement, variables et limites : [`docs/deployment.md`](docs/deployment.md) (section « Hugging Face Spaces »).
+
 ## Prédiction par lot et par fichier (API)
 
 L'API suggère les tags d'un **Lot de titres** (1 à 1000 titres) en un seul appel au modèle, par JSON ou par fichier. Les limites (fichier de 2 Mo au plus, 1000 titres au plus) viennent de `configs/serving.yaml` (`max_upload_bytes`, `max_batch_titles`).
@@ -83,7 +105,7 @@ flowchart LR
     end
 ```
 
-La CI lance quatre jobs à chaque push : `lint` (ruff check et format), `test` (pytest et couverture, avec des modèles factices, sans torch), `regression` (réentraîne M1 depuis `data/raw/` et vérifie que son micro-F1 Val reste au-dessus du seuil de non-régression) et `docker` (construit les deux images, démarre l'API sans modèles et vérifie le Mode dégradé, l'arrêt propre et les logs JSON). Interfaces : [`docs/architecture.md`](docs/architecture.md). Décisions : [`docs/adr/`](docs/adr/). Vocabulaire : [`CONTEXT.md`](CONTEXT.md).
+La CI lance quatre jobs à chaque push : `lint` (ruff check et format), `test` (pytest et couverture, avec des modèles factices, sans torch), `regression` (réentraîne M1 depuis `data/raw/` et vérifie que son micro-F1 Val reste au-dessus du seuil de non-régression) et `docker` (construit les deux images, puis les deux images des Spaces Hugging Face, sans push ; démarre l'API sans modèles et vérifie le Mode dégradé, l'arrêt propre et les logs JSON). Interfaces : [`docs/architecture.md`](docs/architecture.md). Décisions : [`docs/adr/`](docs/adr/). Vocabulaire : [`CONTEXT.md`](CONTEXT.md).
 
 ## Données
 

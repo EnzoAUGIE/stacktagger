@@ -73,6 +73,7 @@ class ServingConfig(BaseModel):
     log_level: str
     max_upload_bytes: int
     max_batch_titles: int
+    cors_origins: list[str] = []  # browser origins allowed to call the API; [] = no CORS (T24)
 
     @model_validator(mode="after")
     def _check_default_model(self) -> ServingConfig:

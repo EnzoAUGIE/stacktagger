@@ -325,3 +325,17 @@ def test_file_tab_keeps_the_result_when_the_page_reruns(monkeypatch, reports):
     _with_upload(monkeypatch, FakeUpload("titles.txt", b"Parsing JSON"))
     at = _predict_file(_app(monkeypatch, FakeSession.healthy(), reports)).run()  # e.g. a download
     assert len(at.dataframe[-1].value) == 2
+
+
+def test_unreachable_api_offers_a_retry_that_calls_health_again(monkeypatch, reports):
+    session = FakeSession.failing(requests.ConnectionError("refused"))
+    at = _app(monkeypatch, session, reports)
+
+    assert "en veille" in _texts(at.sidebar.info)
+    retry = at.sidebar.button(key="retry-api")
+    calls_before = len(session.calls)
+
+    at = retry.click().run()
+
+    assert not at.exception
+    assert len(session.calls) > calls_before  # /health was asked again

@@ -61,6 +61,18 @@ def _show_api_error(exc: ApiError) -> None:
         st.error(f"Erreur de l'API (HTTP {exc.status_code}) : {exc.detail}")
 
 
+API_WAKING_MESSAGE = (
+    "L'API est peut-être en veille ou en cours de démarrage (Space gratuit : comptez une à deux "
+    "minutes). Patientez puis cliquez sur « Réessayer »."
+)
+
+
+def _show_api_waking() -> None:
+    """Hint and retry button; a click reruns the script, which calls /health again."""
+    st.sidebar.info(API_WAKING_MESSAGE)
+    st.sidebar.button("Réessayer", key="retry-api")
+
+
 def render_sidebar(client: ApiClient) -> HealthStatus | None:
     """API status (never cached: it must reflect the API right now)."""
     st.sidebar.header("API")
@@ -71,9 +83,11 @@ def render_sidebar(client: ApiClient) -> HealthStatus | None:
         st.sidebar.error(str(exc))
         st.sidebar.code("make serve")
         st.sidebar.code("docker compose up")
+        _show_api_waking()
         return None
     except ApiError as exc:
         st.sidebar.error(f"/health en erreur (HTTP {exc.status_code}) : {exc.detail}")
+        _show_api_waking()
         return None
     if health.degraded:
         st.sidebar.warning(f"Statut : {health.status}")
