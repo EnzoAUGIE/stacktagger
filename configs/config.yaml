@@ -18,6 +18,7 @@ paths:
   error_analysis: reports/error_analysis.json    # enseignements chiffrés du notebook 02 (T16)
   distilbert_experiments: reports/distilbert_experiments.json  # configs DistilBERT de l'issue #8 (T15)
   distilbert_checkpoints: models/distilbert/checkpoints        # checkpoints last/best, seed-<n>/ (T21, gitignoré)
+  onnx_parity: reports/onnx_parity.json                        # parité ONNX / torch sur Val (T26)
 
 labels:
   top_k: 30
@@ -52,6 +53,14 @@ mlflow:
 
 search:                             # encodeur : celui de models.minilm_linear (source unique)
   k: 5
+
+encoder:                            # exécution de l'encodeur MiniLM (T26)
+  backend: torch                    # torch | onnx ; surchargé par STACKTAGGER_ENCODER_BACKEND
+  onnx:
+    file: model.onnx                # décidé par la parité (reports/onnx_parity.json)
+    opset: 17                       # export TorchScript (make export-onnx)
+    intra_op_threads: 1
+    max_micro_f1_delta: 0.002       # |micro-F1 Val ONNX - torch| maximal
 
 models:
   naive:

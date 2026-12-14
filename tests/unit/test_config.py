@@ -110,3 +110,45 @@ def test_search_section_only_holds_k_the_encoder_comes_from_minilm_linear(real_c
 def test_distilbert_checkpoints_live_under_the_shipped_model_dir(tmp_path):
     cfg = load_config(_write_project_config(tmp_path))
     assert cfg.paths.distilbert_checkpoints == tmp_path / "models/distilbert/checkpoints"
+
+
+def _write_config(tmp_path, **encoder_overrides):
+    raw = yaml.safe_load(REAL_CONFIG.read_text(encoding="utf-8"))
+    raw["encoder"]["onnx"].update(encoder_overrides)
+    path = tmp_path / "configs" / "config.yaml"
+    path.parent.mkdir(parents=True)
+    path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    return path
+
+
+def test_encoder_backend_defaults_to_torch(monkeypatch):
+    monkeypatch.delenv("STACKTAGGER_ENCODER_BACKEND", raising=False)
+    cfg = load_config(REAL_CONFIG)
+    assert cfg.encoder.backend == "torch"
+    assert cfg.encoder.onnx.file in {"model.onnx", "model_int8.onnx"}
+    assert cfg.encoder.onnx.intra_op_threads == 1
+    assert cfg.encoder.onnx.max_micro_f1_delta == 0.002
+    assert cfg.paths.onnx_parity == cfg.root / "reports" / "onnx_parity.json"
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"), [("onnx", "onnx"), ("torch", "torch"), ("", "torch")]
+)
+def test_encoder_backend_is_overridden_by_the_environment(monkeypatch, value, expected):
+    monkeypatch.setenv("STACKTAGGER_ENCODER_BACKEND", value)
+    assert load_config(REAL_CONFIG).encoder.backend == expected
+
+
+def test_invalid_encoder_backend_in_the_environment_is_rejected(monkeypatch):
+    monkeypatch.setenv("STACKTAGGER_ENCODER_BACKEND", "tensorflow")
+    with pytest.raises(ValueError, match="backend"):
+        load_config(REAL_CONFIG)
+
+
+@pytest.mark.parametrize(
+    "override",
+    [{"intra_op_threads": 0}, {"max_micro_f1_delta": 0}, {"opset": 0}, {"unknown": 1}],
+)
+def test_invalid_onnx_settings_are_rejected(tmp_path, override):
+    with pytest.raises(ValueError):
+        load_config(_write_config(tmp_path, **override))

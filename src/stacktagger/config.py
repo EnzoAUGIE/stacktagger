@@ -6,13 +6,16 @@ import logging
 import os
 import random
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 import yaml
 from pydantic import BaseModel, ConfigDict, model_validator
 
 CONFIG_ENV_VAR = "STACKTAGGER_CONFIG"
+# Deployment setting (documented exception to rule 6, like ``API_URL``): the images without torch
+# select the ONNX encoder through it.
+ENCODER_BACKEND_ENV_VAR = "STACKTAGGER_ENCODER_BACKEND"
 DEFAULT_CONFIG_RELATIVE = Path("configs") / "config.yaml"
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
@@ -39,6 +42,7 @@ class Paths(_Section):
     error_analysis: Path
     distilbert_experiments: Path
     distilbert_checkpoints: Path
+    onnx_parity: Path
 
 
 class LabelsConfig(_Section):
@@ -116,6 +120,32 @@ class SearchConfig(_Section):
         return self
 
 
+class OnnxConfig(_Section):
+    """ONNX export and inference settings of the sentence encoder (T26)."""
+
+    file: str
+    opset: int
+    intra_op_threads: int
+    max_micro_f1_delta: float
+
+    @model_validator(mode="after")
+    def _check_positive(self) -> OnnxConfig:
+        if self.opset < 1:
+            raise ValueError("encoder.onnx.opset must be >= 1")
+        if self.intra_op_threads < 1:
+            raise ValueError("encoder.onnx.intra_op_threads must be >= 1")
+        if self.max_micro_f1_delta <= 0:
+            raise ValueError("encoder.onnx.max_micro_f1_delta must be > 0")
+        return self
+
+
+class EncoderConfig(_Section):
+    """Backend that runs the sentence encoder of ``minilm_linear``."""
+
+    backend: Literal["torch", "onnx"]
+    onnx: OnnxConfig
+
+
 class Config(_Section):
     """Whole project configuration. ``models`` sections are validated by each model."""
 
@@ -129,6 +159,7 @@ class Config(_Section):
     regression: RegressionConfig
     mlflow: MlflowConfig
     search: SearchConfig
+    encoder: EncoderConfig
     models: dict[str, dict[str, Any]]
 
 
@@ -136,7 +167,8 @@ def load_config(path: Path | None = None) -> Config:
     """Load the config from ``path``, ``$STACKTAGGER_CONFIG`` or ``<root>/configs/config.yaml``.
 
     Relative paths are resolved against the project root, i.e. the parent of the
-    directory containing the config file.
+    directory containing the config file. A non-empty ``$STACKTAGGER_ENCODER_BACKEND``
+    replaces ``encoder.backend``.
     """
     if path is None:
         env_path = os.environ.get(CONFIG_ENV_VAR)
@@ -145,6 +177,9 @@ def load_config(path: Path | None = None) -> Config:
     root = path.parent.parent
     raw: dict[str, Any] = yaml.safe_load(path.read_text(encoding="utf-8"))
     raw["paths"] = {key: root / value for key, value in raw["paths"].items()}
+    backend = os.environ.get(ENCODER_BACKEND_ENV_VAR)
+    if backend:
+        raw["encoder"] = {**raw["encoder"], "backend": backend}
     return Config(root=root, **raw)
 
 
