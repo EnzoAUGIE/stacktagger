@@ -58,6 +58,7 @@ paths:
   serving: configs/serving.yaml                  # modèles servis par l'API (T10)
   error_analysis: reports/error_analysis.json    # enseignements chiffrés du notebook 02 (T16)
   distilbert_experiments: reports/distilbert_experiments.json  # configs DistilBERT de l'issue #8 (T15)
+  distilbert_checkpoints: models/distilbert/checkpoints        # checkpoints last/best, seed-<n>/ (T21, gitignoré)
 
 labels:
   top_k: 30
@@ -197,6 +198,7 @@ class ModelContext:
     default_threshold: float  # thresholds.default
     dataset_path: Path  # paths.dataset
     embeddings_path: Path  # paths.embeddings (cache MiniLM)
+    checkpoints_dir: Path | None = None  # paths.distilbert_checkpoints (None : pas de checkpoint)
 
     @classmethod
     def from_config(cls, cfg: Config) -> ModelContext: ...
@@ -241,6 +243,16 @@ Fonctions associées dans `base.py` :
 - `predict_tags(model, texts) -> np.ndarray` (0/1, règle `score >= seuil`). Il n'y a **pas de repli « au moins un tag »** (ADR 0004).
 - `save_labels_and_thresholds(path, labels, thresholds)` et `load_labels_and_thresholds(path)`, qui lisent et écrivent `labels_thresholds.json`. Tous les modèles s'en servent, ce qui garantit un format identique et un contrôle de cohérence (même longueur, mêmes labels que `labels.json`).
 
+### Checkpoints et reprise (`stacktagger.models.checkpoint`, T21)
+
+Un modèle peut déclarer `supports_resume = True` et accepter `fit(..., *, resume=False)` : seul `DistilBertModel` le fait. `train.py` ne passe `resume=True` que sur demande (`--resume`), le Protocole `TagModel` ne change donc pas.
+
+- **Emplacement** : `paths.distilbert_checkpoints` (`models/distilbert/checkpoints/`, gitignoré), un sous-dossier `seed-<n>/` par seed. Ce dossier est **exclu** de `ops.model_size_mb` (`evaluate`) et de `size_mb` (`/models`) : la taille d'un modèle est celle du modèle livré. Le format de `save`/`load` de `models/distilbert/` est inchangé.
+- **Contenu** : `last` (poids safetensors, optimiseur, scheduler, états RNG relus avec `torch.load(weights_only=True)`) et `best` (meilleurs poids sur Val), écrits à la fin de chaque epoch. Une seed terminée ne garde que `best`.
+- **Atomicité** : fichiers versionnés par epoch (`e0007.last.safetensors`), puis `checkpoint.json` réécrit en dernier (fichier `.tmp`, `fsync`, `os.replace`) : c'est le point de validation. Un arrêt brutal laisse le checkpoint précédent chargeable ; les fichiers non référencés sont supprimés au commit suivant.
+- **Empreinte** : seed, labels, hyperparamètres (hors `device` et `eval_batch_size`) et hash des données Train/Val. Si elle diffère, `CheckpointMismatchError` explique les clés qui changent et **rien n'est supprimé**.
+- **Reprise** : `python -m stacktagger.train --model distilbert --resume` (`make train-bert-resume`). Les seeds terminées ne sont pas réentraînées. Sur CPU, la reprise est identique bit à bit à un entraînement sans interruption (testé) ; sur MPS ou CUDA elle est équivalente. Sans `--resume`, les checkpoints existants sont supprimés (avertissement). `--resume` sans checkpoint entraîne depuis zéro (avertissement). `--resume` sur un modèle sans checkpoints est refusé (code 2).
+
 ## 5. Registre (`stacktagger.models.registry`)
 
 ```python
@@ -273,7 +285,7 @@ Les lots B et C ne font que **créer** `models/<leur_modèle>.py` à l'emplaceme
 ## 7. Dossier d'un modèle entraîné (`models/<name>/`, gitignoré)
 
 - Fichiers propres au modèle, écrits par `save`, dont `labels_thresholds.json`.
-- `train_meta.json`, écrit par `train.py` : `{"model", "trained_at" (ISO 8601 UTC), "train_time_s", "train_device", "seed", "params", "n_train", "n_val", "val": {"classification": …, "ranking": …}, "mlflow_run_id"}`.
+- `train_meta.json`, écrit par `train.py` : `{"model", "trained_at" (ISO 8601 UTC), "train_time_s", "train_device", "seed", "params", "n_train", "n_val", "val": {"classification": …, "ranking": …}, "mlflow_run_id", "resumed" (bool), "train_time_restored_s" (temps des epochs restaurés d'un checkpoint, `null` sans reprise)}`. `train_time_s` reste la durée mesurée de la session.
 
 ## 8. Métriques (`stacktagger.metrics`, fonctions pures en NumPy)
 
