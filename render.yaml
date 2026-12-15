@@ -29,7 +29,7 @@ services:
       # « publish_models_hf.py --onnx --push » : celle-ci n'a pas l'encodeur ONNX, le
       # déploiement échouera (démarrage refusé).
       - key: STACKTAGGER_MODELS_REVISION
-        value: 8d04e0e175a4d10360575f7fe6a0766427960fa8
+        value: c87db6843370fe1bf95efacd31d0d025088bb3a4
   - type: web
     name: stacktagger-ui
     runtime: docker
