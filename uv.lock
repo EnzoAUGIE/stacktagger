@@ -2679,6 +2679,11 @@ serve = [
     { name = "tokenizers" },
 ]
 
+[package.dev-dependencies]
+ui = [
+    { name = "streamlit" },
+]
+
 [package.metadata]
 requires-dist = [
     { name = "accelerate", marker = "extra == 'dl'" },
@@ -2717,6 +2722,9 @@ requires-dist = [
     { name = "uvicorn", extras = ["standard"] },
 ]
 provides-extras = ["dl", "app", "serve", "dev", "extra"]
+
+[package.metadata.requires-dev]
+ui = [{ name = "streamlit" }]
 
 [[package]]
 name = "starlette"

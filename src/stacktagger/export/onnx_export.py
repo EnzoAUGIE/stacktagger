@@ -123,7 +123,7 @@ class TorchScriptExporter:
             str(target),
             input_names=list(INPUT_NAMES),
             output_names=[OUTPUT_NAME],
-            dynamic_axes={name: dynamic for name in (*INPUT_NAMES, OUTPUT_NAME)},
+            dynamic_axes={name: dict(dynamic) for name in (*INPUT_NAMES, OUTPUT_NAME)},
             opset_version=opset,
             dynamo=False,
         )

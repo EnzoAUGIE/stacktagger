@@ -33,6 +33,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from urllib.parse import urlsplit
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
@@ -57,6 +58,7 @@ REQUEST_TIMEOUT_S = 1800.0
 HEALTH_PROBE_TIMEOUT_S = 5.0  # Render's health check timeout
 HEALTH_PROBE_INTERVAL_S = 5.0
 MIB = 1024 * 1024
+LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1"})  # the measured API is only published here
 TITLE_CHARS = 299  # longest titles of the measured files (the API accepts 300)
 DENSE_TITLES = 64  # one full chunk of the service
 CONCURRENT_TITLES = 32  # dense titles of each of the two simultaneous files
@@ -90,6 +92,28 @@ print(json.dumps({
     "models_shown": [m[5:].split(" :")[0] for m in texts(at.markdown) if m.startswith("#### ")],
 }))
 """
+
+
+def local_url(url: str) -> str:
+    """Return ``url`` if it is an http(s) URL on this machine, else raise ``ValueError``.
+
+    The script only talks to the container it started, published on the loopback interface: any
+    other host is refused instead of being requested.
+    """
+    parts = urlsplit(url)
+    if parts.scheme not in ("http", "https") or parts.hostname not in LOCAL_HOSTS:
+        raise ValueError(
+            f"URL refused: {url!r}. Only http(s) URLs on {', '.join(sorted(LOCAL_HOSTS))} are allowed."
+        )
+    return url
+
+
+def path_under(path: Path, root: Path) -> Path:
+    """Resolve ``path`` (symlinks and ``..`` included) and require it to be inside ``root``."""
+    resolved = Path(path).resolve()
+    if not resolved.is_relative_to(root.resolve()):
+        raise ValueError(f"Path refused: {str(path)!r} resolves outside {root}.")
+    return resolved
 
 
 def docker(*args: str, check: bool = True) -> str:
@@ -168,7 +192,7 @@ def oom_kill_events(name: str) -> int | None:
 def post_titles_file(base_url: str, titles: list[str]) -> tuple[int, Any]:
     """Upload one title per line to ``/predict/file``, like the demo."""
     response = requests.post(
-        f"{base_url}/predict/file",
+        local_url(f"{base_url}/predict/file"),
         files={"file": ("titles.txt", "\n".join(titles).encode("utf-8"), "text/plain")},
         timeout=REQUEST_TIMEOUT_S,
     )
@@ -180,7 +204,7 @@ class HealthProbe(threading.Thread):
 
     def __init__(self, url: str) -> None:
         super().__init__(daemon=True)
-        self.url = url
+        self.url = local_url(url)
         self.durations: list[float] = []
         self.failures = 0
         self._done = threading.Event()
@@ -212,7 +236,7 @@ def state(name: str) -> dict[str, Any]:
 
 def request(url: str, body: dict[str, Any] | None = None) -> tuple[int, dict[str, Any]]:
     data = None if body is None else json.dumps(body).encode("utf-8")
-    req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"})
+    req = urllib.request.Request(local_url(url), data=data, headers={"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=REQUEST_TIMEOUT_S) as response:
         return response.status, json.load(response)
 
@@ -347,7 +371,8 @@ def run_command(name: str, image: str, models_dir: str, port: int, extra: list[s
 def smoke_ui(ui_image: str, api_name: str, network: str) -> dict[str, Any]:
     """UI server under the free plan limits, and one scripted session against the API."""
     name = f"render-measure-ui-{os.getpid()}"
-    api_url = f"http://{api_name}:{CONTAINER_PORT}"
+    # Container-to-container traffic on a private Docker network created for the run, never routed.
+    api_url = f"http://{api_name}:{CONTAINER_PORT}"  # NOSONAR
     limits = [f"--memory={MEMORY_LIMIT}", f"--memory-swap={MEMORY_LIMIT}", f"--cpus={CPUS}"]
     start = time.perf_counter()
     docker(
@@ -547,6 +572,7 @@ def build_history(
 
 
 def read_report(path: Path) -> dict[str, Any] | None:
+    path = path_under(path, ROOT)
     return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
 
 
@@ -563,6 +589,10 @@ def main(argv: list[str] | None = None) -> int:
         help="only measure one file of N dense titles, stored under the key 'limit_check'",
     )
     args = parser.parse_args(argv)
+    try:
+        args.output = path_under(args.output, ROOT / "reports")
+    except ValueError as error:
+        parser.error(f"--output: {error}")
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     if args.dense_file:
         report = json.loads(args.output.read_text(encoding="utf-8"))

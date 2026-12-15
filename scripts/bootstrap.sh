@@ -27,13 +27,13 @@ die()  { printf '\033[31m✘\033[0m %s\n' "$*" >&2; exit 1; }
 for bin in git uv jq; do
   command -v "$bin" >/dev/null || die "$bin manquant → brew install $bin"
 done
-if [ "$GITHUB" = 1 ]; then
+if [[ "$GITHUB" = 1 ]]; then
   command -v gh >/dev/null || die "gh manquant → brew install gh && gh auth login"
   gh auth status >/dev/null 2>&1 || die "gh non connecté → gh auth login"
 fi
-[ -x "$SQUAD/install.sh" ] || die "claude-dev-squad introuvable dans $SQUAD → git clone https://github.com/EnzoAUGIE/claude-dev-squad.git $SQUAD"
-[ "$(uname -m)" = "arm64" ] || warn "Terminal non arm64 ($(uname -m)) : ouvre un terminal natif (pas sous Rosetta) pour que PyTorch utilise MPS."
-[ -e "$TARGET" ] && die "$TARGET existe déjà : choisis un autre dossier ou supprime-le."
+[[ -x "$SQUAD/install.sh" ]] || die "claude-dev-squad introuvable dans $SQUAD → git clone https://github.com/EnzoAUGIE/claude-dev-squad.git $SQUAD"
+[[ "$(uname -m)" = "arm64" ]] || warn "Terminal non arm64 ($(uname -m)) : ouvre un terminal natif (pas sous Rosetta) pour que PyTorch utilise MPS."
+[[ -e "$TARGET" ]] && die "$TARGET existe déjà : choisis un autre dossier ou supprime-le."
 
 # 2. Copie du kit ----------------------------------------------------------------
 mkdir -p "$TARGET"
@@ -60,7 +60,7 @@ rm -f "$TARGET/CLAUDE.dev-squad.md"
 
 # Autoriser les commandes du projet (le deny sur git push / rm -rf / .env reste en place).
 SETTINGS="$TARGET/.claude/settings.json"
-if [ -f "$SETTINGS" ]; then
+if [[ -f "$SETTINGS" ]]; then
   tmp="$(mktemp)"
   jq '.permissions.allow += [
         "Bash(uv run:*)", "Bash(uv sync:*)", "Bash(uv add:*)", "Bash(uv lock:*)",
@@ -75,7 +75,7 @@ git commit -qm "chore: installation de claude-dev-squad"
 ok "claude-dev-squad installé"
 
 # 4. GitHub -----------------------------------------------------------------------
-if [ "$GITHUB" = 1 ]; then
+if [[ "$GITHUB" = 1 ]]; then
   gh repo create "$(basename "$TARGET")" $VISIBILITY --source . --remote origin --push \
     --description "PoC → Prod : recommandation de tags Stack Overflow (TF-IDF vs DistilBERT, FastAPI, MLflow, Docker)"
   ok "Repo GitHub créé et poussé"

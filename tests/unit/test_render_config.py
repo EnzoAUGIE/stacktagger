@@ -176,7 +176,7 @@ def test_ui_image_is_light_and_non_root():
     code = "\n".join(instructions)
     assert [i for i in instructions if i.startswith("USER ")][-1] == "USER 10001"
     assert "'torch', 'mlflow', 'sklearn'" in code  # build fails if heavy packages sneak in
-    assert "--constraint /tmp/constraints.txt streamlit" in code
+    assert "--only-group ui" in code  # closure of streamlit alone, not the base dependencies
     assert "--extra dl" not in code
 
 

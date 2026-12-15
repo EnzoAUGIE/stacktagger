@@ -92,13 +92,13 @@ Mesures du 7 décembre 2026 sur MacBook Air M2 (16 Go, images arm64), Docker Eng
 
 ## Choix de torch CPU
 
-Sous Linux, `uv.lock` résout `torch` depuis PyPI, ce qui tire `triton` et une dizaine de paquets `nvidia-*` / `cuda-*` (plusieurs Go) inutiles sans GPU. L'image API installe donc torch **CPU**, sans modifier `uv.lock` ni `pyproject.toml` (méthode A) :
+Sous Linux, `uv.lock` résout `torch` depuis PyPI, ce qui tire `triton` et une dizaine de paquets `nvidia-*` / `cuda-*` (plusieurs Go) inutiles sans GPU. L'image API installe donc torch **CPU**, sans modifier les versions de `uv.lock` (méthode A) :
 
-1. `uv export --frozen --no-dev --extra dl …` exporte les versions exactes du lock (base + extra `dl`) ;
+1. `uv export --frozen --no-dev --extra dl …` exporte les versions exactes du lock (base + extra `dl`), **avec leurs hashes** ;
 2. la version de torch est lue dans cet export : elle **vient du lock**, et le build échoue si elle est absente ;
-3. `torch`, `triton`, `nvidia-*` et `cuda-*` sont retirés de la liste ;
-4. torch est installé en `--no-deps` depuis `https://download.pytorch.org/whl/cpu` ; le spécificateur `torch==X.Y.Z` accepte la variante `X.Y.Z+cpu` (PEP 440), en amd64 comme en arm64 ;
-5. le reste est installé en `--no-deps` depuis PyPI, aux versions du lock ;
+3. `torch`, `triton`, `nvidia-*` et `cuda-*` sont retirés de la liste (entrées multilignes : `awk`) ;
+4. torch est installé en `--no-deps --no-build` depuis `https://download.pytorch.org/whl/cpu` ; le spécificateur `torch==X.Y.Z` accepte la variante `X.Y.Z+cpu` (PEP 440), en amd64 comme en arm64. **Exception** : sans `--require-hashes`, car le lock ne contient que les hashes des roues CUDA de PyPI, pas ceux des roues `+cpu` de l'index PyTorch ;
+5. le reste est installé en `--no-deps --no-build --require-hashes` depuis PyPI, aux versions et hashes du lock (roues seulement, aucun script de build exécuté) ;
 6. garde-fous qui font échouer le build : `uv pip check`, `torch.version.cuda is None`, aucun paquet `nvidia-*`, `cuda-*` ou `triton` installé.
 
 | Option | Verdict |

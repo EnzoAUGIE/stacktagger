@@ -16,7 +16,10 @@ import sys
 from pathlib import Path
 
 TICKETS = Path(__file__).resolve().parent.parent / "docs" / "TICKETS.md"
-HEADER = re.compile(r"^### (T\d{2}) — (.+?) · (MUST|SHOULD|COULD)(?: · (.+))?$")
+# The title stops at the first " · MUST|SHOULD|COULD" (tempered token): no lazy backtracking.
+HEADER = re.compile(
+    r"^### (T\d{2}) — ((?:(?! · (?:MUST|SHOULD|COULD)).)+) · (MUST|SHOULD|COULD)(?: · (.+))?$"
+)
 
 LABELS = {
     "priority:must": ("b60205", "Indispensable au PoC"),

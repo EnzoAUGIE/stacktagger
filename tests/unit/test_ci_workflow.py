@@ -20,12 +20,14 @@ def _sync_commands(job: str) -> list[str]:
 
 
 def test_test_job_installs_the_app_and_serve_extras_but_not_dl():
-    assert _sync_commands("test") == ["uv sync --locked --extra dev --extra app --extra serve"]
+    assert _sync_commands("test") == [
+        "uv sync --locked --no-build --extra dev --extra app --extra serve"
+    ]
 
 
 @pytest.mark.parametrize("job", ["lint", "regression"])
 def test_lint_and_regression_jobs_keep_the_dev_extra_only(job):
-    assert _sync_commands(job) == ["uv sync --locked --extra dev"]
+    assert _sync_commands(job) == ["uv sync --locked --no-build --extra dev"]
 
 
 def test_ci_has_exactly_the_five_jobs():
@@ -101,3 +103,10 @@ def test_render_job_serves_predict_from_fake_models_in_strict_mode():
     assert "python -m tests.fixtures.build_smoke_models" in runs
     assert "smoke_models:/app/models:ro" in runs
     assert "/predict'" in runs and "s == 'ok'" in runs
+
+
+@pytest.mark.parametrize("job", ["lint", "test", "regression", "render"])
+def test_every_uv_sync_refuses_to_build_from_source(job):
+    commands = _sync_commands(job)
+    assert commands
+    assert all("--locked" in c and "--no-build" in c for c in commands)

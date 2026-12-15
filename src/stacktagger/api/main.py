@@ -68,8 +68,8 @@ def _service(request: Request) -> TaggingService:
     return request.app.state.service
 
 
-def _error(status_code: int) -> Callable[[Request, Exception], Awaitable[JSONResponse]]:
-    async def handler(request: Request, exc: Exception) -> JSONResponse:
+def _error(status_code: int) -> Callable[[Request, Exception], JSONResponse]:
+    def handler(request: Request, exc: Exception) -> JSONResponse:
         detail = exc.args[0] if exc.args else str(exc)
         return JSONResponse(status_code=status_code, content={"detail": str(detail)})
 
@@ -90,7 +90,7 @@ def _check_healthy(service: TaggingService) -> None:
     raise RuntimeError(message)
 
 
-async def _upload_error(request: Request, exc: Exception) -> JSONResponse:
+def _upload_error(request: Request, exc: Exception) -> JSONResponse:
     assert isinstance(exc, UploadError)
     return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
 
