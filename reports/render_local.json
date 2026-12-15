@@ -493,5 +493,52 @@
         }
       }
     ]
+  },
+  "limit_check": {
+    "generated_at": "2026-12-15T10:06:07Z",
+    "image": "stacktagger-render-api:local",
+    "image_id": "sha256:476cb77e981d7e24248a9d578295ff7ebfc0b4bd745f09aeaec798486039f09b",
+    "limits": {
+      "memory": "512m",
+      "memory_swap": "512m",
+      "cpus": 0.1
+    },
+    "protocol": "one /predict/file of 100 dense titles of 299 characters, one new API container, same command as the passes",
+    "command": "docker run -d --init --no-healthcheck --name render-measure-api-95920 --memory=512m --memory-swap=512m --cpus=0.1 -e PORT=10000 -e STACKTAGGER_MODELS_REPO= -e STACKTAGGER_ENABLE_TFIDF=0 -v $PWD/models:/app/models:ro -p 127.0.0.1:10000:10000 stacktagger-render-api:local",
+    "container_id": "dad412cc24b2",
+    "health_seconds": 61.3,
+    "health": {
+      "status": "ok",
+      "default_model": "minilm_linear",
+      "models_loaded": [
+        "minilm_linear",
+        "naive"
+      ],
+      "models_unavailable": {},
+      "similarity_available": true
+    },
+    "dense_file": {
+      "route": "/predict/file",
+      "n_titles": 100,
+      "n_titles_answered": 100,
+      "title_chars": [
+        299,
+        299
+      ],
+      "status": 200,
+      "seconds": 363.5
+    },
+    "memory_peak_mib": 512.0,
+    "memory_stat_mib": {
+      "anon": 266.0,
+      "file": 194.7
+    },
+    "oom_kill_events": 0,
+    "oom_killed": false,
+    "docker_stats": {
+      "max_mib": 490.6,
+      "n_samples": 206,
+      "mean_interval_s": 2.06
+    }
   }
 }

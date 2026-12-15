@@ -287,7 +287,7 @@ def test_file_tab_without_a_file_asks_for_one(monkeypatch, reports):
     ("status", "detail"),
     [
         (413, "Fichier trop volumineux : 2000000 octets au maximum."),
-        (413, "Trop de titres : 300 au maximum par lot."),
+        (413, "Trop de titres : 100 au maximum par lot."),
         (415, "Format de fichier non pris en charge : extensions acceptées .csv et .txt."),
         (422, "Titres invalides (entre 3 et 300 caractères) aux lignes : 2."),
     ],

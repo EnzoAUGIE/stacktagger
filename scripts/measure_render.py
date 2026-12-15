@@ -381,6 +381,32 @@ def smoke_ui(ui_image: str, api_name: str, network: str) -> dict[str, Any]:
         docker("rm", "-f", name, check=False)
 
 
+def measure_dense_file(args: argparse.Namespace, n_titles: int) -> dict[str, Any]:
+    """One file of ``n_titles`` dense titles in a new API container, as configured on Render."""
+    name = f"render-measure-api-{os.getpid()}"
+    base_url = f"http://127.0.0.1:{args.port}"
+    command = run_command(name, args.image, str(load_config().paths.models_dir), args.port, [])
+    report: dict[str, Any] = {"command": "docker " + " ".join(command).replace(str(ROOT), "$PWD")}
+    sampler = StatsSampler(name)
+    try:
+        start = time.perf_counter()
+        docker(*command)
+        report["container_id"] = docker("inspect", "--format", "{{.Id}}", name)[:12]
+        sampler.start()
+        report["health_seconds"], report["health"] = wait_for_health(name, base_url, start)
+        if report["health"] is not None and report["health"]["status"] == "ok":
+            logger.info("file of %d dense titles", n_titles)
+            report["dense_file"] = timed_file(base_url, dense_titles(n_titles))
+        report["memory_peak_mib"] = memory_peak_mib(name)
+        report["memory_stat_mib"] = memory_stat_mib(name)
+        report["oom_kill_events"] = oom_kill_events(name)
+        report["oom_killed"] = state(name)["OOMKilled"]
+    finally:
+        report["docker_stats"] = sampler.stop() if sampler.ident else None
+        docker("rm", "-f", name, check=False)
+    return report
+
+
 def measure_api(cfg: Config, args: argparse.Namespace, *, with_ui: bool) -> dict[str, Any]:
     """One pass: a new API container, as configured in the image and in ``render.yaml``."""
     name = f"render-measure-api-{os.getpid()}"
@@ -530,8 +556,27 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--ui-image", default="stacktagger-render-ui:local")
     parser.add_argument("--port", type=int, default=CONTAINER_PORT, help="host port")
     parser.add_argument("--output", type=Path, default=ROOT / "reports" / "render_local.json")
+    parser.add_argument(
+        "--dense-file",
+        type=int,
+        metavar="N",
+        help="only measure one file of N dense titles, stored under the key 'limit_check'",
+    )
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+    if args.dense_file:
+        report = json.loads(args.output.read_text(encoding="utf-8"))
+        report["limit_check"] = {
+            "generated_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "image": args.image,
+            "image_id": docker("image", "inspect", "--format", "{{.Id}}", args.image),
+            "limits": report["limits"],
+            "protocol": f"one /predict/file of {args.dense_file} dense titles of {TITLE_CHARS} "
+            "characters, one new API container, same command as the passes",
+        } | measure_dense_file(args, args.dense_file)
+        args.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+        logger.info("written: %s", args.output)
+        return 0
     cfg = load_config()
     history = build_history(
         read_report(args.output), read_report(ROOT / "reports" / "render_local_run1.json")

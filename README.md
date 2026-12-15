@@ -48,7 +48,7 @@ L'API (:8000) et la démo (:8501) tournent dans deux conteneurs ; `models/` et `
 
 ## Déploiement gratuit sur Render
 
-Deux services web Docker décrits par `render.yaml` : l'API, avec l'encodeur MiniLM en ONNX Runtime (sans torch), et la démo. Sur Render, l'API sert `minilm_linear` et `naive` (`tfidf_linear` s'active par `STACKTAGGER_ENABLE_TFIDF=1`) et accepte 300 titres au plus par fichier. Le déploiement est lancé à la main par le propriétaire du compte. Pas à pas, mesures sous 512 Mo et dépannage : [`docs/deployment.md`](docs/deployment.md#render-t26) ; décision : [ADR 0006](docs/adr/0006-render-et-onnx.md).
+Deux services web Docker décrits par `render.yaml` : l'API, avec l'encodeur MiniLM en ONNX Runtime (sans torch), et la démo. Sur Render, l'API sert `minilm_linear` et `naive` (`tfidf_linear` s'active par `STACKTAGGER_ENABLE_TFIDF=1`) et accepte 100 titres au plus par fichier. Le déploiement est lancé à la main par le propriétaire du compte. Pas à pas, mesures sous 512 Mo et dépannage : [`docs/deployment.md`](docs/deployment.md#render-t26) ; décision : [ADR 0006](docs/adr/0006-render-et-onnx.md).
 
 ## Alternative payante : Hugging Face Spaces
 
@@ -76,7 +76,7 @@ Prérequis, commandes de publication et de déploiement, variables et limites : 
 
 ## Prédiction par lot et par fichier (API)
 
-L'API suggère les tags d'un **Lot de titres** (1 à 1000 titres) par JSON ou par fichier ; le modèle les reçoit par paquets de 64. Les limites (fichier de 2 Mo au plus, 1000 titres au plus en local, 300 sur Render) viennent de `serving.yaml` (`max_upload_bytes`, `max_batch_titles`, `batch_chunk_size`).
+L'API suggère les tags d'un **Lot de titres** (1 à 1000 titres) par JSON ou par fichier ; le modèle les reçoit par paquets de 64. Les limites (fichier de 2 Mo au plus, 1000 titres au plus en local, 100 sur Render) viennent de `serving.yaml` (`max_upload_bytes`, `max_batch_titles`, `batch_chunk_size`).
 
 ```bash
 # JSON : {titles, model?, top_k}

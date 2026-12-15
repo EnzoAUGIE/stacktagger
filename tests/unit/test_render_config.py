@@ -77,10 +77,10 @@ def test_serving_yaml_only_differs_from_the_repository_one_by_the_documented_key
     assert render["cors_origins"] == []
 
 
-def test_render_serves_minilm_and_naive_with_at_most_300_titles_per_batch():
+def test_render_serves_minilm_and_naive_with_at_most_100_titles_per_batch():
     render = _yaml(SERVING)
     assert render["models"] == ["minilm_linear", "naive"]
-    assert render["max_batch_titles"] == 300
+    assert render["max_batch_titles"] == 100
     assert render["batch_chunk_size"] == 64
     assert _yaml(ROOT / "configs" / "serving.yaml")["max_batch_titles"] == 1000
 
@@ -254,18 +254,28 @@ def test_the_measured_configuration_meets_the_memory_criterion():
     report, script = _measured(), _load_script("measure_render")
     assert report["result"] == script.evaluate_criterion(report["passes"])
     assert report["result"]["met"] is True
-    served, limit = _yaml(SERVING)["models"], _yaml(SERVING)["max_batch_titles"]
+    served = _yaml(SERVING)["models"]
     assert len({p["container_id"] for p in report["passes"]}) == 3
     for one_pass in report["passes"]:
         assert one_pass["health"]["models_loaded"] == served
-        assert one_pass["largest_batch"]["n_titles_answered"] == limit
+        batch = one_pass["largest_batch"]
+        assert batch["n_titles_answered"] == batch["n_titles"]
         assert one_pass["largest_batch"]["title_chars"][0] >= 290
         assert one_pass["dense_batch"]["n_titles_answered"] == one_pass["dense_batch"]["n_titles"]
 
 
-def test_the_demo_waits_longer_than_the_largest_file_measured_on_render():
+def test_the_demo_waits_longer_than_the_largest_file_measured_under_the_limits_of_render():
     slowest = max(p["largest_batch"]["seconds"] for p in _measured()["passes"])
     assert slowest < app_client.FILE_TIMEOUT_S
+
+
+def test_the_limit_of_render_was_checked_with_a_dense_file_of_that_size():
+    check = _measured()["limit_check"]
+    dense = check["dense_file"]
+    assert dense["n_titles"] == _yaml(SERVING)["max_batch_titles"]
+    assert dense["n_titles_answered"] == dense["n_titles"]
+    assert check["oom_killed"] is False
+    assert dense["seconds"] < app_client.FILE_TIMEOUT_S
 
 
 # --- documented figures --------------------------------------------------------------------------

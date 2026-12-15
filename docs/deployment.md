@@ -209,7 +209,9 @@ Mesures du 14 décembre 2026 sur MacBook Air M2 (arm64 natif), Docker 29.10.1. R
 
 <!-- source: reports/render_local.json#passes -->
 
-**Critère mémoire : atteint** (aucun OOM et mémoire anonyme < 400 MiB sur les 3 passages, `memory.peak` < 480 MiB sur au moins 2). La comparaison avec les 3 modèles, qui justifie de ne pas servir `tfidf_linear`, est dans l'[ADR 0006](adr/0006-render-et-onnx.md) et dans la clé `history` du rapport. Un fichier de 300 titres denses n'a pas été mesuré. <!-- source: reports/render_local.json -->
+**Critère mémoire : atteint** (aucun OOM et mémoire anonyme < 400 MiB sur les 3 passages, `memory.peak` < 480 MiB sur au moins 2). La comparaison avec les 3 modèles, qui justifie de ne pas servir `tfidf_linear`, est dans l'[ADR 0006](adr/0006-render-et-onnx.md) et dans la clé `history` du rapport. Un fichier de 300 titres denses n'a pas été mesuré ; la limite de Render est de 100 titres par fichier depuis ces mesures, faites avec 300. <!-- source: reports/render_local.json -->
+
+L'image UI mesurée précède le passage du délai de l'UI à 600 s, seule différence avec le code actuel ; les chiffres ci-dessous n'en dépendent pas.
 
 Démo (UI) sous les mêmes limites (passage 1) : `/_stcore/health` répond après 50.9 s, pic de 68.7 MiB **sans session ouverte**. Une session jouée par un script, depuis un second conteneur sans limite, contre l'API mesurée : statut « ok », les 2 modèles affichés, aucune erreur ni trace. <!-- source: reports/render_local.json#passes -->
 
@@ -220,7 +222,7 @@ Démo (UI) sous les mêmes limites (passage 1) : `/_stcore/health` répond aprè
 | Réglage | Valeur sur Render | Comment le changer |
 |---|---|---|
 | Modèles servis | `minilm_linear`, `naive` | `STACKTAGGER_ENABLE_TFIDF=1` ajoute `tfidf_linear` (non mesuré avec les réglages actuels ; le pic avec 3 modèles atteignait 512 Mo) |
-| Titres par fichier ou lot | 300 (1000 en local) | `STACKTAGGER_MAX_BATCH_TITLES` ou `max_batch_titles` de `serving.yaml` |
+| Titres par fichier ou lot | 100 (1000 en local) | `STACKTAGGER_MAX_BATCH_TITLES` ou `max_batch_titles` de `serving.yaml` |
 | Titres par appel au modèle | 64 | `batch_chunk_size` de `serving.yaml` |
 | Tokens (padding compris) par inférence ONNX | 1024 | `encoder.onnx.max_batch_tokens` de `configs/config.yaml` (à remesurer) |
 | Arène mémoire d'ONNX Runtime | coupée | `encoder.onnx.cpu_mem_arena` |
@@ -236,8 +238,8 @@ Démo (UI) sous les mêmes limites (passage 1) : `/_stcore/health` répond aprè
 | « No open ports detected » | l'application n'écoute pas sur `$PORT` (le port n'est ouvert qu'après le chargement des modèles) | lire les logs ; ne pas fixer `PORT` à une autre valeur |
 | La démo affiche « API injoignable » à une adresse ancienne | `API_URL` n'est demandée qu'à la création du Blueprint | la corriger dans Environment du service `stacktagger-ui` |
 | La démo reste sur « L'API se réveille » | réveil, téléchargement puis chargement à 0,1 CPU, qui peuvent dépasser le délai de 90 s de l'UI | patienter puis « Réessayer » |
-| « Trop de titres : 300 au maximum par lot. » | limite de Render (0,1 CPU) | découper le fichier, ou relever `STACKTAGGER_MAX_BATCH_TITLES` (à remesurer) |
-| « Le traitement de ce fichier dépasse le délai d'attente » | fichier de titres longs, à 0,1 CPU (délai de l'UI : 600 s) | réduire le nombre de lignes et attendre la fin du calcul précédent |
+| « Trop de titres : 100 au maximum par lot. » | limite de Render (0,1 CPU) | découper le fichier, ou relever `STACKTAGGER_MAX_BATCH_TITLES` (à remesurer) |
+| « Le traitement de ce fichier dépasse le délai d'attente » | fichier de titres longs, à 0,1 CPU (délai de l'UI : 600 s ; le calcul continue côté API après l'abandon) | réduire le nombre de lignes et attendre la fin du calcul précédent |
 
 ## Hugging Face Spaces (T24) : alternative payante
 

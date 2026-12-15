@@ -18,7 +18,7 @@ RENDER_LIKE = {
     "port": 10000,
     "log_level": "INFO",
     "max_upload_bytes": 2_000_000,
-    "max_batch_titles": 300,
+    "max_batch_titles": 100,
     "batch_chunk_size": 64,
 }
 
@@ -64,7 +64,7 @@ def test_the_environment_can_also_disable_a_listed_tfidf_linear(load, monkeypatc
 
 
 def test_the_environment_overrides_the_batch_limit(load, monkeypatch):
-    assert load().max_batch_titles == 300
+    assert load().max_batch_titles == 100
     monkeypatch.setenv("STACKTAGGER_MAX_BATCH_TITLES", "50")
     assert load().upload_limits.max_titles == 50
 

@@ -1,6 +1,6 @@
 """Enzo's two T26 decisions, seen through HTTP with the repository ``serving.yaml`` files.
 
-Render serves ``minilm_linear`` and ``naive`` with at most 300 titles per batch; the local file
+Render serves ``minilm_linear`` and ``naive`` with at most 100 titles per batch; the local file
 keeps 1000. The artefacts are the fake ones of the CI smoke test (ONNX backend, no torch).
 """
 
@@ -48,7 +48,7 @@ def _batch(client: TestClient, route: str, titles: list[str]):
 
 
 @pytest.mark.parametrize("route", ["/predict/batch", "/predict/file"])
-@pytest.mark.parametrize(("serving", "limit"), [(RENDER, 300), (LOCAL, 1000)])
+@pytest.mark.parametrize(("serving", "limit"), [(RENDER, 100), (LOCAL, 1000)])
 def test_a_batch_of_long_titles_is_accepted_up_to_the_limit(client_for, serving, limit, route):
     with client_for(serving) as client:
         accepted = _batch(client, route, [LONG_TITLE] * limit)
