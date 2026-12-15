@@ -402,3 +402,11 @@ def test_request_logger_has_a_stable_name_under_python_m(configured_project, mon
         client.get("/health")
     [record] = [r for r in caplog.records if getattr(r, "event", None) == "request"]
     assert record.name == "stacktagger.api.main"
+
+
+def test_root_redirects_to_the_docs(client):
+    response = client.get("/", follow_redirects=False)
+
+    assert response.status_code in (302, 307)
+    assert response.headers["location"] == "/docs"
+    assert client.get("/").status_code == 200  # the redirect lands on the Swagger UI

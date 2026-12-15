@@ -22,7 +22,7 @@ import uvicorn
 from fastapi import FastAPI, File, Form, Request, Response, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 
 from stacktagger.api.dependencies import (
     ModelNotLoadedError,
@@ -164,6 +164,11 @@ def create_app(
             allow_headers=["Content-Type"],
             allow_credentials=False,
         )
+
+    @app.get("/", include_in_schema=False)
+    def root() -> RedirectResponse:
+        """The interactive documentation is the landing page of the API."""
+        return RedirectResponse("/docs")
 
     @app.get("/health", response_model=HealthResponse)
     def health(request: Request) -> HealthResponse:

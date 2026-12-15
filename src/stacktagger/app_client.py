@@ -233,6 +233,11 @@ class ApiClient:
         body = {"title": title, "top_k": top_k}
         return self._call("POST", "/predict/compare", body, TIMEOUT, _parse_compare)
 
+    def predict(self, title: str, top_k: int, *, model: str) -> ModelSuggestion:
+        """Suggestion of one model through ``/predict``."""
+        body = {"title": title, "model": model, "top_k": top_k}
+        return self._call("POST", "/predict", body, TIMEOUT, _parse_prediction)
+
     def predict_file(
         self, filename: str, content: bytes, *, model: str | None, top_k: int
     ) -> BatchSuggestion:
@@ -279,18 +284,19 @@ def _parse_health(payload: dict[str, Any]) -> HealthStatus:
     )
 
 
+def _parse_prediction(prediction: dict[str, Any]) -> ModelSuggestion:
+    return ModelSuggestion(
+        model=str(prediction["model"]),
+        tags=[
+            TagSuggestion(str(t["tag"]), float(t["score"]), bool(t["above_threshold"]))
+            for t in prediction["tags"]
+        ],
+        latency_ms=float(prediction["latency_ms"]),
+    )
+
+
 def _parse_compare(payload: dict[str, Any]) -> list[ModelSuggestion]:
-    return [
-        ModelSuggestion(
-            model=str(prediction["model"]),
-            tags=[
-                TagSuggestion(str(t["tag"]), float(t["score"]), bool(t["above_threshold"]))
-                for t in prediction["tags"]
-            ],
-            latency_ms=float(prediction["latency_ms"]),
-        )
-        for prediction in payload["predictions"]
-    ]
+    return [_parse_prediction(prediction) for prediction in payload["predictions"]]
 
 
 def _parse_batch(payload: dict[str, Any]) -> BatchSuggestion:

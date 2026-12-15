@@ -48,6 +48,8 @@ DEFAULT_K = 5
 MAX_K = 20
 REFERENCE_MODEL = "distilbert"  # latency reference of the recommendation box
 FILE_ERROR_STATUSES = (413, 415, 422)  # the API writes a readable detail (limits included)
+ALL_MODELS_LABEL = "Tous les modèles (comparaison)"
+DOCS_LABEL = "Documentation de l'API"
 DEFAULT_MODEL_LABEL = "modèle par défaut de l'API"
 FILE_BATCH_KEY = "file_batch"  # last result, kept across the reruns of the download buttons
 VAL_UNAVAILABLE = "val indisponible (reports/val_metrics.json absent : lancez make val-summary)"
@@ -82,6 +84,7 @@ def render_sidebar(client: ApiClient) -> HealthStatus | None:
     """API status (never cached: it must reflect the API right now)."""
     st.sidebar.header("API")
     st.sidebar.caption(client.base_url)
+    st.sidebar.markdown(f"[{DOCS_LABEL}]({client.base_url}/docs)")
     try:
         with st.sidebar, st.spinner(WAKING_SPINNER):
             health = client.health()
@@ -142,16 +145,34 @@ def _render_suggestion(suggestion: ModelSuggestion, recommended: bool) -> None:
     )
 
 
-def render_suggest_tab(client: ApiClient, recommended: str) -> None:
+def _suggest_model_choices(health: HealthStatus | None, recommended: str) -> list[str]:
+    """``ALL_MODELS_LABEL`` then every loaded model (from /health), the recommended one first."""
+    loaded = [name for name in _file_model_choices(health, recommended) if name is not None]
+    return [ALL_MODELS_LABEL, *loaded]
+
+
+def render_suggest_tab(client: ApiClient, recommended: str, health: HealthStatus | None) -> None:
     st.text_input("Titre de la question", key="title")
     columns = st.columns(len(EXAMPLES))
     for column, example in zip(columns, EXAMPLES, strict=True):
         column.button(example, on_click=_set_title, args=(example,), key=f"example-{example}")
+    choices = _suggest_model_choices(health, recommended)
+    model = st.selectbox(
+        "Modèle",
+        choices,
+        index=choices.index(recommended) if recommended in choices else 0,
+        format_func=lambda name: f"{name} (recommandé)" if name == recommended else name,
+        key="suggest_model",
+    )
     top_k = st.slider("Nombre de tags (top_k)", 1, MAX_TOP_K, DEFAULT_TOP_K, key="top_k")
     if not st.button("Suggérer", type="primary", key="suggest"):
         return
+    title = st.session_state.get("title", "")
     try:
-        suggestions = client.compare(st.session_state.get("title", ""), top_k)
+        if model == ALL_MODELS_LABEL:
+            suggestions = client.compare(title, top_k)
+        else:
+            suggestions = [client.predict(title, top_k, model=model)]
     except ApiUnavailableError as exc:
         st.error(str(exc))
         return
@@ -374,7 +395,7 @@ def _render_page() -> None:
     recommended = health.default_model if health else app_reports.RECOMMENDED_MODEL
     suggest, similar, comparison, by_file = st.tabs(TAB_LABELS)
     with suggest:
-        render_suggest_tab(client, recommended)
+        render_suggest_tab(client, recommended, health)
     with similar:
         render_similar_tab(client)
     with comparison:
