@@ -28,7 +28,8 @@ MAX_ISSUE_NUMBER = 10**9
 CRITERION = "mean_val_micro_f1_over_seeds"
 RETAINED_MARK = "(retenue)"
 SEEDS_MODEL = "distilbert"
-_N_SEEDS = re.compile(r"(\d+)\s+seeds")
+# Possessive quantifiers and a digit-run anchor keep the scan linear (no backtracking).
+_N_SEEDS = re.compile(r"(?<!\d)(\d++)\s++seeds")
 _CRITERION_TEXT = re.compile(r"crit[èe]re[^.\n]*\.")
 _NUMBER = re.compile(r"\d+(?:,\d+)?")
 
