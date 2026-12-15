@@ -6,6 +6,7 @@ Seams: ``evaluate_criterion(passes)`` and ``build_history(previous, first_run)``
 from __future__ import annotations
 
 import importlib.util
+from pathlib import Path
 
 import pytest
 
@@ -123,3 +124,66 @@ def test_dense_titles_are_mostly_punctuation_and_english_ones_words(script):
     assert not any(c.isalnum() for c in "".join(script.dense_titles(5)))
     letters = "".join(script.english_titles(5)).replace(" ", "")
     assert letters.isalpha()
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://127.0.0.1:10000/health",
+        "http://localhost:10000/health",
+        "https://localhost/health",
+    ],
+)
+def test_local_url_accepts_loopback(script, url):
+    assert script.local_url(url) == url
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://example.com/health",
+        "http://127.0.0.1.evil.com/health",
+        "http://localhost@evil.com/health",
+        "file:///etc/passwd",
+        "ftp://localhost/health",
+        "//localhost/health",
+        "",
+    ],
+)
+def test_local_url_refuses_other_hosts_and_schemes(script, url):
+    with pytest.raises(ValueError, match="URL refused"):
+        script.local_url(url)
+
+
+def test_post_titles_file_refuses_a_remote_host_before_any_request(script):
+    with pytest.raises(ValueError, match="URL refused"):
+        script.post_titles_file("http://example.com", ["a title"])
+
+
+def test_path_under_accepts_a_path_inside_the_root(script, tmp_path):
+    assert script.path_under(tmp_path / "sub" / "out.json", tmp_path) == (
+        tmp_path.resolve() / "sub" / "out.json"
+    )
+
+
+def test_path_under_refuses_dotdot_and_absolute_escapes(script, tmp_path):
+    root = tmp_path / "reports"
+    root.mkdir()
+    for outside in (root / ".." / "secret.json", tmp_path / "other.json", Path("/etc/passwd")):
+        with pytest.raises(ValueError, match="Path refused"):
+            script.path_under(outside, root)
+
+
+def test_path_under_refuses_a_symlink_leading_outside(script, tmp_path):
+    root = tmp_path / "reports"
+    root.mkdir()
+    (root / "link").symlink_to(tmp_path)
+    with pytest.raises(ValueError, match="Path refused"):
+        script.path_under(root / "link" / "out.json", root)
+
+
+def test_main_refuses_an_output_outside_reports(script, tmp_path, capsys):
+    with pytest.raises(SystemExit) as exit_info:
+        script.main(["--output", str(tmp_path / "out.json")])
+    assert exit_info.value.code == 2
+    assert "--output: Path refused" in capsys.readouterr().err
