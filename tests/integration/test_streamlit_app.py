@@ -67,6 +67,12 @@ def _suggest(at: AppTest, title: str = EXAMPLE) -> AppTest:
     return at.button(key="suggest").click().run()
 
 
+def _suggest_all(at: AppTest, title: str = EXAMPLE) -> AppTest:
+    """Suggest with « Tous les modèles » (the default is the single recommended model)."""
+    at.selectbox(key="suggest_model").select("Tous les modèles (comparaison)")
+    return _suggest(at, title)
+
+
 def test_healthy_api_with_reports_renders_four_tabs_and_the_status(monkeypatch, reports):
     at = _app(monkeypatch, FakeSession.healthy(), reports)
 
@@ -94,7 +100,7 @@ def test_suggest_shows_one_column_per_model_recommended_first(monkeypatch, repor
     at = _app(monkeypatch, session, reports)
     at.slider(key="top_k").set_value(7)
 
-    at = _suggest(at)
+    at = _suggest_all(at)
 
     assert not at.exception
     compare_calls = [c for c in session.calls if c.url.endswith("/predict/compare")]
@@ -209,7 +215,7 @@ def test_short_title_shows_the_length_rule(monkeypatch, reports):
     session.routes[("POST", "/predict/compare")] = FakeResponse(
         422, {"detail": [{"loc": ["body", "title"], "msg": "too short"}]}
     )
-    at = _suggest(_app(monkeypatch, session, reports), title="ab")
+    at = _suggest_all(_app(monkeypatch, session, reports), title="ab")
 
     assert not at.exception
     assert "titre de 3 à 300 caractères" in _texts(at.error)
@@ -372,7 +378,7 @@ def test_timeout_of_a_request_shows_the_waking_message(monkeypatch, reports):
     session = FakeSession.healthy()
     session.routes[("POST", "/predict/compare")] = requests.ReadTimeout("slow")
 
-    at = _suggest(_app(monkeypatch, session, reports))
+    at = _suggest_all(_app(monkeypatch, session, reports))
 
     assert not at.exception
     assert "L'API se réveille, environ 1 min" in _texts(at.main.error)
@@ -385,7 +391,7 @@ def test_unexpected_error_never_shows_a_traceback(monkeypatch, reports, route):
 
     at = _app(monkeypatch, session, reports)
     if route[0] == "POST":
-        at = _suggest(at)
+        at = _suggest_all(at)
 
     assert not at.exception
     shown = _texts(at.error)
@@ -403,7 +409,7 @@ def test_an_api_serving_two_models_renders_both_columns_and_choices(monkeypatch,
     session.routes[("POST", "/predict/compare")] = FakeResponse(200, {"predictions": predictions})
     _with_upload(monkeypatch, None)
 
-    at = _suggest(_app(monkeypatch, session, reports))
+    at = _suggest_all(_app(monkeypatch, session, reports))
 
     assert not at.exception and not at.error
     headers = [m.value for m in at.markdown if m.value.startswith("#### ")]
@@ -421,3 +427,87 @@ def test_a_file_timeout_shows_its_own_message(monkeypatch, reports):
     assert not at.exception
     assert "Réduisez le nombre de lignes" in _texts(at.main.error)
     assert "réveille" not in _texts(at.main.error)
+
+
+# --- Choix du modèle de l'onglet « Suggérer des tags » -----------------------------
+
+
+def _predict_route(session: FakeSession, model: str) -> None:
+    prediction = next(p for p in COMPARE["predictions"] if p["model"] == model)
+    session.routes[("POST", "/predict")] = FakeResponse(200, prediction)
+
+
+def test_suggest_model_choices_come_from_health_and_default_to_the_recommended(
+    monkeypatch, reports
+):
+    at = _app(monkeypatch, FakeSession.healthy(), reports)
+
+    box = at.selectbox(key="suggest_model")
+
+    assert list(box.options) == [
+        "Tous les modèles (comparaison)",
+        "minilm_linear (recommandé)",
+        "tfidf_linear",
+        "distilbert",
+        "naive",
+    ]
+    assert box.value == "minilm_linear"
+
+
+def test_suggest_with_one_model_makes_a_single_predict_call_and_one_block(monkeypatch, reports):
+    session = FakeSession.healthy()
+    _predict_route(session, "tfidf_linear")
+    at = _app(monkeypatch, session, reports)
+    at.selectbox(key="suggest_model").select("tfidf_linear")
+    at.slider(key="top_k").set_value(3)
+
+    at = _suggest(at)
+
+    assert not at.exception and not at.error
+    suggest_calls = [c for c in session.calls if c.url.endswith(("/predict", "/predict/compare"))]
+    assert len(suggest_calls) == 1
+    assert suggest_calls[0].url.endswith("/predict")
+    assert suggest_calls[0].json == {"title": EXAMPLE, "model": "tfidf_linear", "top_k": 3}
+    headers = [m.value for m in at.markdown if m.value.startswith("#### ")]
+    assert headers == ["#### tfidf_linear"]
+    assert "latence : 2.5 ms" in _texts(at.caption)
+
+
+def test_suggest_with_the_recommended_default_marks_the_single_block(monkeypatch, reports):
+    session = FakeSession.healthy()
+    _predict_route(session, "minilm_linear")
+
+    at = _suggest(_app(monkeypatch, session, reports))
+
+    headers = [m.value for m in at.markdown if m.value.startswith("#### ")]
+    assert headers == ["#### minilm_linear :green-badge[recommandé]"]
+
+
+def test_suggest_with_all_models_compares_every_model(monkeypatch, reports):
+    session = FakeSession.healthy()
+    at = _app(monkeypatch, session, reports)
+    at.selectbox(key="suggest_model").select("Tous les modèles (comparaison)")
+
+    at = _suggest(at)
+
+    suggest_calls = [c for c in session.calls if c.url.endswith(("/predict", "/predict/compare"))]
+    assert [c.url.rsplit("/", 2)[-2:] for c in suggest_calls] == [["predict", "compare"]]
+    headers = [m.value for m in at.markdown if m.value.startswith("#### ")]
+    assert len(headers) == 3
+
+
+def test_suggest_with_a_model_not_enabled_shows_the_404_of_the_api(monkeypatch, reports):
+    session = FakeSession.healthy()
+    session.routes[("POST", "/predict")] = FakeResponse(404, {"detail": "unknown model"})
+    at = _app(monkeypatch, session, reports)
+
+    at = _suggest(at)
+
+    assert not at.exception
+    assert "HTTP 404" in _texts(at.error)
+
+
+def test_sidebar_links_to_the_api_docs(monkeypatch, reports):
+    at = _app(monkeypatch, FakeSession.healthy(), reports)
+
+    assert "[Documentation de l'API](http://api.test/docs)" in _texts(at.sidebar.markdown)

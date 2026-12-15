@@ -364,3 +364,19 @@ def test_a_connect_timeout_of_a_file_still_means_the_api_is_waking_up():
     client = _client(FakeSession.failing(requests.ConnectTimeout("no route")))
     with pytest.raises(ApiWakingError):
         client.predict_file("titles.txt", b"title", model=None, top_k=3)
+
+
+def test_predict_posts_the_model_to_predict_and_parses_one_suggestion():
+    prediction = {
+        "model": "naive",
+        "tags": [{"tag": "java", "score": 0.05, "above_threshold": False}],
+        "latency_ms": 0.75,
+    }
+    session = FakeSession({("POST", "/predict"): FakeResponse(200, prediction)})
+
+    suggestion = _client(session).predict("How to parse JSON?", 2, model="naive")
+
+    assert session.calls[-1].url == f"{BASE}/predict"
+    assert session.calls[-1].json == {"title": "How to parse JSON?", "model": "naive", "top_k": 2}
+    assert suggestion.model == "naive" and suggestion.latency_ms == 0.75
+    assert [t.tag for t in suggestion.tags] == ["java"]
