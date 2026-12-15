@@ -17,8 +17,8 @@ jobs:
           enable-cache: true
           python-version: "3.11"
       - run: uv sync --locked --no-build --extra dev
-      - run: uv run ruff check .
-      - run: uv run ruff format --check .
+      - run: uv run --no-sync ruff check .
+      - run: uv run --no-sync ruff format --check .
 
   test:
     runs-on: ubuntu-latest
@@ -31,7 +31,7 @@ jobs:
       # Pas d'extra dl : la CI teste avec des modèles factices. L'extra app (streamlit)
       # sert aux tests AppTest de la démo (T11), l'extra serve à l'encodeur ONNX (T26).
       - run: uv sync --locked --no-build --extra dev --extra app --extra serve
-      - run: uv run pytest -q --cov=stacktagger --cov-report=term-missing --cov-report=xml
+      - run: uv run --no-sync pytest -q --cov=stacktagger --cov-report=term-missing --cov-report=xml
 
   regression:
     runs-on: ubuntu-latest
@@ -47,7 +47,7 @@ jobs:
       # tmp_path, sans extra dl ni téléchargement Hugging Face. Les autres tests @slow
       # (DistilBERT, MiniLM réel) restent locaux (make test-slow).
       - run: uv sync --locked --no-build --extra dev
-      - run: uv run pytest -q -m regression tests/integration/test_tfidf_linear_regression.py
+      - run: uv run --no-sync pytest -q -m regression tests/integration/test_tfidf_linear_regression.py
 
 
   docker:
