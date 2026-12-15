@@ -1,0 +1,54 @@
+# Blueprint Render (T26) : New -> Blueprint, choisir le dépôt et la branche main.
+# Plan free : 512 Mo de RAM, 0,1 CPU, mise en veille après 15 min sans trafic. Render ne déploie
+# qu'après le succès des checks GitHub du commit (autoDeployTrigger: checksPass).
+services:
+  - type: web
+    name: stacktagger-api
+    runtime: docker
+    plan: free
+    branch: main
+    autoDeployTrigger: checksPass
+    dockerContext: .
+    dockerfilePath: ./deploy/render/api.Dockerfile
+    healthCheckPath: /health
+    buildFilter:
+      paths:
+        - src/**
+        - configs/**
+        - deploy/render/**
+        - reports/metrics/**
+        - pyproject.toml
+        - uv.lock
+    envVars:
+      - key: STACKTAGGER_MODELS_REPO
+        value: EnzoAUGIE/stacktagger-models
+      # tfidf_linear n'est pas servi (mémoire du plan Free, ADR 0006). "1" le réactive.
+      - key: STACKTAGGER_ENABLE_TFIDF
+        value: "0"
+      # Révision épinglée des modèles (dite HF_REVISION). À REMPLACER par le SHA affiché par
+      # « publish_models_hf.py --onnx --push » : celle-ci n'a pas l'encodeur ONNX, le
+      # déploiement échouera (démarrage refusé).
+      - key: STACKTAGGER_MODELS_REVISION
+        value: c87db6843370fe1bf95efacd31d0d025088bb3a4
+  - type: web
+    name: stacktagger-ui
+    runtime: docker
+    plan: free
+    branch: main
+    autoDeployTrigger: checksPass
+    dockerContext: .
+    dockerfilePath: ./deploy/render/ui.Dockerfile
+    healthCheckPath: /_stcore/health
+    buildFilter:
+      paths:
+        - app/**
+        - src/stacktagger/app_*.py
+        - deploy/render/**
+        - reports/**
+        - pyproject.toml
+        - uv.lock
+    envVars:
+      # URL publique de l'API, saisie à la création du Blueprint seulement (à corriger dans le
+      # Dashboard si Render a ajouté un suffixe) : https://stacktagger-api.onrender.com
+      - key: API_URL
+        sync: false

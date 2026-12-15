@@ -74,7 +74,7 @@ La démo ne lit jamais `models/` : elle obtient les prédictions de l'API et les
 - utilisateur non root (uid 10001), `HEALTHCHECK` sur `/_stcore/health`, `CMD` en forme exec ;
 - aucune variable `MODELS_DIR`.
 
-Le contexte de build est filtré par `.dockerignore` en **liste blanche** : seuls `src/`, `app/`, `configs/`, `pyproject.toml`, `uv.lock` et `README.md` sont envoyés au daemon. `data/`, `models/`, `reports/`, `mlruns/`, `.venv`, `.git`, `notebooks/`, `.claude/` et `.env*` n'entrent jamais dans une image.
+Le contexte de build est filtré par `.dockerignore` en **liste blanche** : seuls `src/`, `app/`, `configs/`, `pyproject.toml`, `uv.lock`, `README.md`, `deploy/render/` et les JSON de `reports/` lus par les images Render (`reports/metrics/`, `val_metrics.json`, `similarity.json`) sont envoyés au daemon. `data/`, `models/`, `mlruns/`, `.venv`, `.git`, `notebooks/`, `.claude/` et `.env*` n'entrent jamais dans une image.
 
 ### Tailles et temps de démarrage
 
@@ -133,7 +133,117 @@ L'image de la démo n'a pas besoin de torch du tout : elle n'appelle que l'API.
 
 Le job `docker` de `.github/workflows/ci.yml` construit les deux images avec buildx (sans push, cache GHA par image), vérifie torch CPU, l'utilisateur non root et l'absence de torch dans l'image app, démarre l'API **sans modèles** avec `--init`, attend l'état `healthy`, vérifie que `/health` répond 200 avec `status: "degraded"`, puis l'arrête (`docker stop` : code 0 ou 143, arrêt de l'application journalisé, logs 100 % JSON).
 
-## Hugging Face Spaces (T24)
+Le job `render` construit les deux images Render (sans push), vérifie l'absence de torch et l'utilisateur non root, puis les démarre avec `--network none` : mode dégradé sans modèles (démarrage non strict), échec attendu en démarrage strict, puis `/health` à `ok` et `/predict` avec des modèles factices (`tests/fixtures/build_smoke_models.py`).
+
+## Render (T26)
+
+Déploiement gratuit retenu : deux services web Docker sur [Render](https://render.com), plan Free, décrits par `render.yaml` (voir l'[ADR 0006](adr/0006-render-et-onnx.md)). **Ni la CI ni un agent ne publient** : la publication sur le Hub, le push et la création des services sont faits à la main par le propriétaire des comptes.
+
+| Service | Image | Contenu | Sonde |
+|---|---|---|---|
+| `stacktagger-api` | `deploy/render/api.Dockerfile` | API avec l'encodeur MiniLM en ONNX Runtime, sans torch ; modèles téléchargés du Hub au démarrage, à la révision épinglée | `/health` |
+| `stacktagger-ui` | `deploy/render/ui.Dockerfile` | démo Streamlit ; appelle l'API via `API_URL` | `/_stcore/health` |
+
+Limites du plan Free (documentation Render consultée le 14 décembre 2026, à revérifier) : 512 Mo de RAM, 0,1 CPU, mise en veille après 15 min sans trafic, réveil d'environ 1 min, système de fichiers éphémère (les modèles sont retéléchargés à chaque réveil), 750 h d'instance par mois.
+
+### Pas à pas
+
+```bash
+# 1. Exporter l'encodeur en ONNX puis vérifier la parité sur Val (extras dl et extra)
+make setup-extra
+make export-onnx
+make onnx-parity          # reports/onnx_parity.json ; encoder.onnx.file doit suivre sa décision
+
+# 2. Publier l'ONNX seul (connexion Hugging Face faite par vous : hf auth login)
+uv run python scripts/publish_models_hf.py --onnx            # essai à blanc
+uv run python scripts/publish_models_hf.py --onnx --push     # affiche le SHA de la nouvelle révision
+
+# 3. Vérifier la révision (lecture seule)
+uv run python scripts/publish_models_hf.py --verify-revision <SHA>
+```
+
+4. Dans `render.yaml`, remplacer la valeur de `STACKTAGGER_MODELS_REVISION` (dite « HF_REVISION ») par ce SHA, puis committer (`chore(T26): révision des modèles avec l'ONNX`).
+5. Fusionner dans `main` et pousser.
+6. Sur Render : **New → Blueprint**, choisir le dépôt et la branche `main`. À la demande de `API_URL` (`sync: false`), saisir `https://stacktagger-api.onrender.com`.
+7. Ouvrir la page du service `stacktagger-api` et comparer son URL réelle. Si Render a ajouté un suffixe, corriger `API_URL` dans Dashboard → `stacktagger-ui` → Environment (la synchronisation du Blueprint ne redemande pas la valeur).
+8. Vérifier : `<URL de l'API>/health` (`status: ok`), `<URL de l'API>/docs`, une requête `/predict`, puis la démo après plus de 15 min sans trafic (message « L'API se réveille, environ 1 min » et bouton « Réessayer »).
+
+```bash
+curl -fsS https://stacktagger-api.onrender.com/health
+curl -fsS -X POST https://stacktagger-api.onrender.com/predict \
+  -H 'Content-Type: application/json' -d '{"title": "How to parse JSON in Python with requests?"}'
+```
+
+Render ne déploie un commit de `main` qu'après le succès de **toutes** ses checks GitHub (`autoDeployTrigger: checksPass`).
+
+### Parité ONNX / torch
+
+L'encodeur servi est `model.onnx` (fp32). Sur Val (530 questions), le micro-F1 de `minilm_linear` est identique à celui de torch (0.6544), et le candidat int8 est rejeté (0.6098, hors de la tolérance de 0.002) : il n'est jamais publié. <!-- source: reports/onnx_parity.json -->
+
+### Mesures locales
+
+`make measure-render` construit les deux images puis lance `scripts/measure_render.py`, avec les modèles locaux montés en lecture seule (aucun téléchargement) :
+
+```bash
+docker run -d --init --no-healthcheck --memory=512m --memory-swap=512m --cpus=0.1 \
+  -e PORT=10000 -e STACKTAGGER_MODELS_REPO= -v "$PWD/models:/app/models:ro" \
+  -p 127.0.0.1:10000:10000 stacktagger-render-api:local
+```
+
+Mesures du 14 décembre 2026 sur MacBook Air M2 (arm64 natif), Docker 29.10.1. Render exécute probablement les images en amd64 : ces chiffres sont **indicatifs**. La configuration de Render (`minilm_linear` et `naive`) est mesurée en 3 passages indépendants, un conteneur neuf à chaque fois. `--no-healthcheck` évite de compter dans la mémoire le processus Python du HEALTHCHECK, que Render n'utilise pas. Latences : 100 requêtes après 5 de chauffe, en séquence, sur les titres d'exemple de la démo. Les fichiers sont faits de titres générés (jamais le Test) : 300 titres anglais de 290 à 298 caractères, 64 titres de ponctuation dense de 299 caractères (le plus de tokens possible), puis deux fichiers denses de 32 titres en même temps. <!-- source: reports/render_local.json -->
+
+| Mesure | passage 1 | passage 2 | passage 3 |
+|---|---|---|---|
+| Temps jusqu'au premier `/health` ok | 53.8 s | 55.2 s | 55.2 s |
+| Pic `memory.peak` (cache disque compris) | 412.0 MiB | 409.0 MiB | 410.5 MiB |
+| Mémoire anonyme (maximum des relevés) | 267.4 MiB | 268.7 MiB | 270.9 MiB |
+| Maximum relevé par `docker stats` | 316.6 MiB | 313.7 MiB | 315.3 MiB |
+| Conteneur tué (OOM) | non | non | non |
+| `/predict` p50 / p95 (côté client) | 303.1 ms / 403.0 ms | 309.1 ms / 491.6 ms | 304.9 ms / 408.8 ms |
+| `/predict/compare` p50 / p95 | 303.9 ms / 404.8 ms | 304.7 ms / 404.5 ms | 304.8 ms / 402.8 ms |
+| `/similar` p50 / p95 | 205.3 ms / 301.0 ms | 204.0 ms / 301.8 ms | 205.7 ms / 303.4 ms |
+| Fichier de 300 titres longs (`/predict/file`) | 295.3 s | 273.4 s | 275.5 s |
+| Fichier de 64 titres denses | 228.3 s | 213.8 s | 212.5 s |
+| Deux fichiers de 32 titres denses simultanés | 213.3 s | 212.6 s | 215.2 s |
+| Sonde `/health` pendant le fichier de 300 titres (délai 5 s), au pire | 193.7 ms | 199.0 ms | 298.7 ms |
+
+<!-- source: reports/render_local.json#passes -->
+
+**Critère mémoire : atteint** (aucun OOM et mémoire anonyme < 400 MiB sur les 3 passages, `memory.peak` < 480 MiB sur au moins 2). La comparaison avec les 3 modèles, qui justifie de ne pas servir `tfidf_linear`, est dans l'[ADR 0006](adr/0006-render-et-onnx.md) et dans la clé `history` du rapport. Un fichier de 300 titres denses n'a pas été mesuré ; la limite de Render est de 100 titres par fichier depuis ces mesures, faites avec 300. <!-- source: reports/render_local.json -->
+
+L'image UI mesurée précède le passage du délai de l'UI à 600 s, seule différence avec le code actuel ; les chiffres ci-dessous n'en dépendent pas.
+
+Démo (UI) sous les mêmes limites (passage 1) : `/_stcore/health` répond après 50.9 s, pic de 68.7 MiB **sans session ouverte**. Une session jouée par un script, depuis un second conteneur sans limite, contre l'API mesurée : statut « ok », les 2 modèles affichés, aucune erreur ni trace. <!-- source: reports/render_local.json#passes -->
+
+**Non mesuré** : le téléchargement des modèles depuis le Hub dans le conteneur (temps et mémoire), le réveil réel sur Render, la mémoire de l'UI avec des navigateurs connectés.
+
+### Réglages de l'API sur Render
+
+| Réglage | Valeur sur Render | Comment le changer |
+|---|---|---|
+| Modèles servis | `minilm_linear`, `naive` | `STACKTAGGER_ENABLE_TFIDF=1` ajoute `tfidf_linear` (non mesuré avec les réglages actuels ; le pic avec 3 modèles atteignait 512 Mo) |
+| Titres par fichier ou lot | 100 (1000 en local) | `STACKTAGGER_MAX_BATCH_TITLES` ou `max_batch_titles` de `serving.yaml` |
+| Titres par appel au modèle | 64 | `batch_chunk_size` de `serving.yaml` |
+| Tokens (padding compris) par inférence ONNX | 1024 | `encoder.onnx.max_batch_tokens` de `configs/config.yaml` (à remesurer) |
+| Arène mémoire d'ONNX Runtime | coupée | `encoder.onnx.cpu_mem_arena` |
+| Seuil mmap de glibc | 131072 octets | `MALLOC_MMAP_THRESHOLD_` dans `deploy/render/api.Dockerfile` |
+
+### Dépannage Render
+
+| Symptôme | Cause | Solution |
+|---|---|---|
+| Le déploiement échoue avec « Démarrage refusé : service dégradé … artefact introuvable » | la révision épinglée ne contient pas l'encodeur ONNX (c'est le cas de `8d04e0e…`) | étapes 2 à 4, puis pousser ; au besoin Manual Deploy → Deploy latest commit |
+| « Démarrage refusé : révision non épinglée » ou « modèles non téléchargés » | `STACKTAGGER_MODELS_REVISION` vide ou erronée, ou Hub injoignable | vérifier la valeur avec `--verify-revision`, puis relancer le déploiement |
+| Le service redémarre, « Out of memory » dans les événements | dépassement des 512 Mo | vérifier que `STACKTAGGER_ENABLE_TFIDF` vaut `0` ; baisser `STACKTAGGER_MAX_BATCH_TITLES` |
+| « No open ports detected » | l'application n'écoute pas sur `$PORT` (le port n'est ouvert qu'après le chargement des modèles) | lire les logs ; ne pas fixer `PORT` à une autre valeur |
+| La démo affiche « API injoignable » à une adresse ancienne | `API_URL` n'est demandée qu'à la création du Blueprint | la corriger dans Environment du service `stacktagger-ui` |
+| La démo reste sur « L'API se réveille » | réveil, téléchargement puis chargement à 0,1 CPU, qui peuvent dépasser le délai de 90 s de l'UI | patienter puis « Réessayer » |
+| « Trop de titres : 100 au maximum par lot. » | limite de Render (0,1 CPU) | découper le fichier, ou relever `STACKTAGGER_MAX_BATCH_TITLES` (à remesurer) |
+| « Le traitement de ce fichier dépasse le délai d'attente » | fichier de titres longs, à 0,1 CPU (délai de l'UI : 600 s ; le calcul continue côté API après l'abandon) | réduire le nombre de lignes et attendre la fin du calcul précédent |
+
+## Hugging Face Spaces (T24) : alternative payante
+
+La création de ces Spaces renvoie désormais une erreur 402 : le déploiement gratuit est celui de la section [Render](#render-t26). Ce qui suit est conservé pour un compte Hugging Face payant.
 
 Deux Spaces Docker publics : `EnzoAUGIE/stacktagger-api` (API FastAPI) et `EnzoAUGIE/stacktagger` (démo Streamlit). Les modèles vivent dans un troisième dépôt, `EnzoAUGIE/stacktagger-models` (type « model »). **Ni la CI ni un agent ne publient** : les commandes ci-dessous sont lancées à la main par le propriétaire du compte.
 

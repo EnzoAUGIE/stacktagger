@@ -7,6 +7,7 @@ locally (skipped without the ``dl`` extra); the ``@slow`` one checks the trained
 from __future__ import annotations
 
 import logging
+import shutil
 from pathlib import Path
 
 import numpy as np
@@ -14,9 +15,11 @@ import pandas as pd
 import pytest
 
 from stacktagger.models.context import ModelContext
-from stacktagger.models.encoder import SentenceEncoder
+from stacktagger.models.encoder import EncoderRuntime, SentenceEncoder
+from stacktagger.models.encoder_onnx import OnnxEncoder
 from stacktagger.models.minilm_linear import ENCODER_DIR, MiniLMLinearModel
 from tests.fixtures.fake_encoder import install_fake_sentence_transformers
+from tests.fixtures.fake_onnx_encoder import write_fake_onnx_encoder
 
 HUB_ID = "sentence-transformers/all-MiniLM-L6-v2"
 PARAMS = {
@@ -171,3 +174,46 @@ def test_trained_artefact_predicts_offline(real_config, tmp_path, monkeypatch):
     model = load_model("minilm_linear", real_config)
     scores = model.predict_proba(["How to parse JSON in c#"])
     assert scores.shape == (1, len(model.labels))
+
+
+def _onnx_artefact(context, path: Path, monkeypatch) -> MiniLMLinearModel:
+    """A minilm_linear artefact whose ``encoder/`` is a fake ONNX encoder."""
+    encoder = OnnxEncoder.load(
+        write_fake_onnx_encoder(path.parent / "onnx_source"),
+        onnx_file="model.onnx",
+        batch_size=8,
+        normalize=True,
+    )
+    model = _fit(context, encoder)
+    model.save(path)
+    return model
+
+
+def test_load_with_the_onnx_runtime_predicts_like_the_fitted_model(context, tmp_path, monkeypatch):
+    model = _onnx_artefact(context, tmp_path / "m3", monkeypatch)
+    runtime = EncoderRuntime(backend="onnx", onnx_file="model.onnx")
+
+    reloaded = MiniLMLinearModel.load(tmp_path / "m3", runtime=runtime)
+
+    assert isinstance(reloaded.encoder, OnnxEncoder)
+    assert reloaded.device == "cpu"
+    scores = reloaded.predict_proba(TITLES)
+    assert scores.shape == (len(TITLES), len(LABELS))
+    assert np.allclose(scores, model.predict_proba(TITLES), atol=1e-6)
+
+
+def test_onnx_runtime_without_encoder_directory_never_falls_back_to_the_hub(
+    context, tmp_path, monkeypatch
+):
+    _onnx_artefact(context, tmp_path / "m3", monkeypatch)
+    shutil.rmtree(tmp_path / "m3" / ENCODER_DIR)
+    with pytest.raises(FileNotFoundError):
+        MiniLMLinearModel.load(
+            tmp_path / "m3", runtime=EncoderRuntime(backend="onnx", onnx_file="model.onnx")
+        )
+
+
+def test_the_default_runtime_stays_torch(context, tmp_path, monkeypatch):
+    install_fake_sentence_transformers(monkeypatch)
+    _fit(context).save(tmp_path / "m3")
+    assert isinstance(MiniLMLinearModel.load(tmp_path / "m3").encoder, SentenceEncoder)

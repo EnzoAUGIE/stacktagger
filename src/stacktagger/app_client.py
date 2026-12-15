@@ -1,8 +1,11 @@
 """HTTP client of the Streamlit demo (T11): talks to the FastAPI service only.
 
 Hides HTTP, timeouts, error mapping and JSON parsing behind ``ApiClient``. Only two
-exceptions ever leave it: ``ApiUnavailableError`` (connection refused, timeout, invalid
-``API_URL``) and ``ApiError`` (non-2xx status or unexpected payload).
+families of exceptions ever leave it: ``ApiUnavailableError`` (connection refused, invalid
+``API_URL``, or its subclasses ``ApiWakingError`` on timeout and ``ApiFileTimeoutError`` when a
+file takes too long) and ``ApiError`` (non-2xx status or
+unexpected payload). On a free hosting plan (T26) the API sleeps when idle and its proxy holds
+the request while it wakes up, hence the long read timeout.
 
 Import constraint: this module runs in the light demo image (no torch, no pydantic, no yaml),
 so it only imports the standard library and ``requests``. ``API_URL`` is read from the
@@ -22,9 +25,16 @@ import requests
 
 API_URL_ENV = "API_URL"
 DEFAULT_API_URL = "http://localhost:8000"
-HEALTH_TIMEOUT_S = 3.0
-REQUEST_TIMEOUT_S = 15.0
-FILE_TIMEOUT_S = 60.0  # a batch of up to max_batch_titles titles takes longer than one title
+CONNECT_TIMEOUT_S = 3.05  # short: a stopped local API must fail at once
+WAKE_TIMEOUT_S = 90.0  # read timeout of /health and of one-title requests (cold start)
+FILE_TIMEOUT_S = 600.0  # twice the slowest English file measured locally under Render limits
+TIMEOUT = (CONNECT_TIMEOUT_S, WAKE_TIMEOUT_S)
+FILE_TIMEOUT = (CONNECT_TIMEOUT_S, FILE_TIMEOUT_S)
+API_WAKING_MESSAGE = "L'API se réveille, environ 1 min. Réessayez dans un instant."
+FILE_TIMEOUT_MESSAGE = (
+    "Le traitement de ce fichier dépasse le délai d'attente. Réduisez le nombre de lignes, puis "
+    "réessayez dans un instant : le calcul précédent peut encore être en cours."
+)
 UPLOAD_CONTENT_TYPES = {".csv": "text/csv", ".txt": "text/plain"}  # else octet-stream
 DEFAULT_UPLOAD_CONTENT_TYPE = "application/octet-stream"
 RESULTS_CSV_COLUMNS = ("index", "title", "predicted_tags", "suggestion")
@@ -34,6 +44,7 @@ UNEXPECTED_RESPONSE = "réponse inattendue de l'API"
 STACK_OVERFLOW_QUESTION_URL = "https://stackoverflow.com/q/{post_id}"
 
 T = TypeVar("T")
+Timeout = tuple[float, float]  # (connect, read), in seconds
 
 
 class ResponseLike(Protocol):
@@ -43,7 +54,7 @@ class ResponseLike(Protocol):
 
 
 class SessionLike(Protocol):
-    def get(self, url: str, *, timeout: float) -> ResponseLike: ...
+    def get(self, url: str, *, timeout: Timeout) -> ResponseLike: ...
 
     def post(
         self,
@@ -52,7 +63,7 @@ class SessionLike(Protocol):
         json: Any = None,
         data: Any = None,
         files: Any = None,
-        timeout: float,
+        timeout: Timeout,
     ) -> ResponseLike: ...
 
 
@@ -121,6 +132,14 @@ class ApiUnavailableError(Exception):
     """The API cannot be reached (connection refused, timeout or invalid URL)."""
 
 
+class ApiWakingError(ApiUnavailableError):
+    """The API did not answer in time: it is most likely waking up."""
+
+
+class ApiFileTimeoutError(ApiUnavailableError):
+    """The API accepted a file but did not answer in time: the file is too long to process."""
+
+
 class ApiError(Exception):
     """The API answered with a non-2xx status or an unexpected payload."""
 
@@ -157,7 +176,7 @@ class ApiClient:
         method: str,
         path: str,
         body: Any,
-        timeout: float,
+        timeout: Timeout,
         *,
         data: Any = None,
         files: Any = None,
@@ -170,8 +189,10 @@ class ApiClient:
                 response = self._session.post(url, data=data, files=files, timeout=timeout)
             else:
                 response = self._session.post(url, json=body, timeout=timeout)
+        except requests.Timeout as exc:
+            raise ApiWakingError(API_WAKING_MESSAGE) from exc
         except requests.RequestException as exc:
-            # Connection refused, timeout, but also a malformed API_URL (InvalidSchema,
+            # Connection refused, but also a malformed API_URL (InvalidSchema,
             # InvalidURL): the demo must show a clear message, never a traceback.
             raise ApiUnavailableError(
                 f"API injoignable à {self.base_url}. Démarrez-la avec : {START_HINT}."
@@ -193,7 +214,7 @@ class ApiClient:
         method: str,
         path: str,
         body: Any,
-        timeout: float,
+        timeout: Timeout,
         parse: Callable[[Any], T],
         *,
         data: Any = None,
@@ -206,11 +227,11 @@ class ApiClient:
             raise ApiError(status_code, UNEXPECTED_RESPONSE) from exc
 
     def health(self) -> HealthStatus:
-        return self._call("GET", "/health", None, HEALTH_TIMEOUT_S, _parse_health)
+        return self._call("GET", "/health", None, TIMEOUT, _parse_health)
 
     def compare(self, title: str, top_k: int) -> list[ModelSuggestion]:
         body = {"title": title, "top_k": top_k}
-        return self._call("POST", "/predict/compare", body, REQUEST_TIMEOUT_S, _parse_compare)
+        return self._call("POST", "/predict/compare", body, TIMEOUT, _parse_compare)
 
     def predict_file(
         self, filename: str, content: bytes, *, model: str | None, top_k: int
@@ -218,6 +239,7 @@ class ApiClient:
         """Upload a ``.csv`` / ``.txt`` file of titles to ``/predict/file``.
 
         Raises:
+            ApiFileTimeoutError: no answer within ``FILE_TIMEOUT_S``.
             ApiUnavailableError: the API cannot be reached.
             ApiError: 413, 415, 422... with the readable ``detail`` written by the API (limits
                 included: none is hard-coded in the demo).
@@ -227,19 +249,24 @@ class ApiClient:
         form = {"top_k": str(top_k)}
         if model is not None:
             form["model"] = model
-        return self._call(
-            "POST",
-            "/predict/file",
-            None,
-            FILE_TIMEOUT_S,
-            _parse_batch,
-            data=form,
-            files={"file": (filename, content, content_type)},
-        )
+        try:
+            return self._call(
+                "POST",
+                "/predict/file",
+                None,
+                FILE_TIMEOUT,
+                _parse_batch,
+                data=form,
+                files={"file": (filename, content, content_type)},
+            )
+        except ApiWakingError as exc:
+            if not isinstance(exc.__cause__, requests.ReadTimeout):
+                raise
+            raise ApiFileTimeoutError(FILE_TIMEOUT_MESSAGE) from exc
 
     def similar(self, title: str, k: int) -> list[SimilarQuestion]:
         body = {"title": title, "k": k}
-        return self._call("POST", "/similar", body, REQUEST_TIMEOUT_S, _parse_similar)
+        return self._call("POST", "/similar", body, TIMEOUT, _parse_similar)
 
 
 def _parse_health(payload: dict[str, Any]) -> HealthStatus:

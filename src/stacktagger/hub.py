@@ -1,4 +1,4 @@
-"""Hugging Face Hub exchange of the served artefacts (T24): download at startup, publication.
+"""Hugging Face Hub exchange of the served artefacts (T24, T26): download at startup, publication.
 
 ``huggingface_hub`` is imported lazily (it ships with the ``dl`` extra, not with CI's). This
 module never reads, names or logs a token: ``huggingface_hub`` finds the user's own credentials
@@ -20,6 +20,8 @@ from pathlib import Path
 from typing import Any
 
 from stacktagger.config import Config
+from stacktagger.models.encoder_onnx import ONNX_DIR, ONNX_META_FILE
+from stacktagger.models.minilm_linear import ENCODER_DIR, MiniLMLinearModel
 
 logger = logging.getLogger(__name__)
 
@@ -28,7 +30,13 @@ MODELS_REVISION_ENV = "STACKTAGGER_MODELS_REVISION"
 DEFAULT_REVISION = "main"
 # Never published nor downloaded: training checkpoints (T21) and temporary files.
 IGNORE_PATTERNS = ["*/checkpoints/*", "checkpoints/*", "*.tmp"]
+# Encoder files that the other backend never reads, hence never downloads (T26).
+BACKEND_IGNORE_PATTERNS = {
+    "onnx": [f"*/{ENCODER_DIR}/model.safetensors", f"*/{ENCODER_DIR}/pytorch_model.bin"],
+    "torch": [f"*/{ENCODER_DIR}/{ONNX_DIR}/*"],
+}
 MODEL_CARD_FILE = "README.md"
+ONNX_COMMIT_MESSAGE = "Ajout de l'encodeur ONNX de minilm_linear (T26)"
 
 
 def _similarity_dir(cfg: Config) -> str:
@@ -90,7 +98,7 @@ def fetch_artifacts(
             revision=revision or DEFAULT_REVISION,
             local_dir=str(cfg.paths.models_dir),
             allow_patterns=artifact_patterns(cfg, models, similarity=similarity),
-            ignore_patterns=IGNORE_PATTERNS,
+            ignore_patterns=IGNORE_PATTERNS + BACKEND_IGNORE_PATTERNS[cfg.encoder.backend],
         )
     except Exception as exc:  # network, 404, auth...: the API must still start
         logger.warning("Hub download of %s failed: %s: %s", repo_id, type(exc).__name__, exc)
@@ -102,15 +110,34 @@ def fetch_artifacts(
 # --- Publication ---------------------------------------------------------------------------
 
 
+def _unpublished_onnx(cfg: Config) -> list[str]:
+    """Files of the ONNX folder that no publication may upload (paths under ``models/``).
+
+    Everything but what ``onnx_artifacts`` names: in particular the graph rejected by the parity
+    check (``make export-onnx`` leaves it next to the selected one).
+    """
+    root = cfg.paths.models_dir
+    folder = root / MiniLMLinearModel.name / ENCODER_DIR / ONNX_DIR
+    wanted = set(onnx_artifacts(cfg))
+    names = (p.relative_to(root).as_posix() for p in folder.rglob("*") if p.is_file())
+    return sorted(name for name in names if name not in wanted)
+
+
 def list_artifacts(cfg: Config, models: Sequence[str], *, similarity: bool) -> list[Path]:
     """Files under ``models_dir`` that a publication of ``models`` would upload (sorted)."""
     root = cfg.paths.models_dir
     folders = list(models) + ([_similarity_dir(cfg)] if similarity else [])
+    unpublished = set(_unpublished_onnx(cfg))
     files: list[Path] = []
     for folder in folders:
         for path in (root / folder).rglob("*"):
             parts = path.relative_to(root).parts
-            if path.is_file() and "checkpoints" not in parts and path.suffix != ".tmp":
+            if (
+                path.is_file()
+                and "checkpoints" not in parts
+                and path.suffix != ".tmp"
+                and "/".join(parts) not in unpublished
+            ):
                 files.append(path)
     return sorted(files)
 
@@ -202,7 +229,7 @@ def publish_artifacts(
         repo_type="model",
         folder_path=str(cfg.paths.models_dir),
         allow_patterns=artifact_patterns(cfg, models, similarity=similarity),
-        ignore_patterns=IGNORE_PATTERNS,
+        ignore_patterns=IGNORE_PATTERNS + _unpublished_onnx(cfg),
         commit_message="Publication des modèles StackTagger",
     )
     with tempfile.TemporaryDirectory() as tmp:
@@ -217,6 +244,58 @@ def publish_artifacts(
             commit_message="Model card générée depuis docs/model_cards et reports/metrics",
         )
     return files
+
+
+def onnx_artifacts(cfg: Config) -> list[str]:
+    """Paths, under ``models/``, of the ONNX files the API needs: metadata and configured graph."""
+    folder = f"{MiniLMLinearModel.name}/{ENCODER_DIR}/{ONNX_DIR}"
+    return [f"{folder}/{ONNX_META_FILE}", f"{folder}/{cfg.encoder.onnx.file}"]
+
+
+@dataclass(frozen=True)
+class PublishOutcome:
+    files: list[Path]
+    commit_sha: str | None  # None for a dry run
+
+
+def publish_onnx(
+    cfg: Config, *, repo_id: str, push: bool = False, api: Any | None = None
+) -> PublishOutcome:
+    """Add the ONNX encoder, and nothing else, to the existing model repository.
+
+    ``push=False`` is a dry run (no import of the Hub client, no network).
+
+    Raises:
+        FileNotFoundError: if the encoder has not been exported.
+    """
+    names = onnx_artifacts(cfg)
+    files = [cfg.paths.models_dir / name for name in names]
+    for path in files:
+        if not path.is_file():
+            raise FileNotFoundError(f"{path} not found. Run `make export-onnx` first.")
+    if not push:
+        return PublishOutcome(files, None)
+    if api is None:
+        from huggingface_hub import HfApi
+
+        api = HfApi()
+    commit = api.upload_folder(
+        repo_id=repo_id,
+        repo_type="model",
+        folder_path=str(cfg.paths.models_dir),
+        allow_patterns=names,
+        commit_message=ONNX_COMMIT_MESSAGE,
+    )
+    return PublishOutcome(files, commit.oid)
+
+
+def list_revision_files(repo_id: str, revision: str, api: Any | None = None) -> list[str]:
+    """Files of a revision of a model repository (read only)."""
+    if api is None:
+        from huggingface_hub import HfApi
+
+        api = HfApi()
+    return list(api.list_repo_files(repo_id=repo_id, repo_type="model", revision=revision))
 
 
 def deploy_space(

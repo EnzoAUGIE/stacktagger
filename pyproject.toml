@@ -30,7 +30,8 @@ dl = [
     "huggingface-hub>=0.36.2",
 ]
 app = ["streamlit"]
-dev = ["pytest", "pytest-cov", "ruff", "httpx", "ipykernel", "nbconvert", "nbformat"]
+serve = ["onnxruntime", "tokenizers", "huggingface-hub>=0.36.2"]
+dev = ["pytest", "pytest-cov", "ruff", "httpx", "ipykernel", "nbconvert", "nbformat", "onnx"]
 extra = ["bertopic", "onnxruntime", "optimum[onnxruntime]"]
 
 [build-system]

@@ -92,6 +92,14 @@ def test_space_serving_yaml_only_differs_by_the_documented_keys():
     assert space["default_model"] in space["models"]
 
 
+@pytest.mark.parametrize("space", [API_DIR, UI_DIR], ids=["api", "ui"])
+def test_space_readme_is_marked_as_the_paid_alternative(space):
+    """T26: Spaces now answer 402; the free deployment is on Render."""
+    body = (space / "README.md").read_text(encoding="utf-8").split("---", 2)[2]
+    assert "Alternative payante" in body and "402" in body
+    assert "docs/deployment.md" in body and "Render" in body
+
+
 def test_stage_builds_exactly_what_each_space_receives(tmp_path):
     out = tmp_path / "hf"
     subprocess.run(["bash", str(DEPLOY_SCRIPT), "stage", str(out)], check=True, capture_output=True)

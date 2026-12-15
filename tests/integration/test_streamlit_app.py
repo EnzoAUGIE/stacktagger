@@ -15,7 +15,13 @@ from streamlit.testing.v1 import AppTest
 from stacktagger import app_client
 from stacktagger.app_client import ApiClient
 from stacktagger.app_reports import VAL_METRICS_FILE
-from tests.fixtures.fake_api import HEALTH_DEGRADED, FakeResponse, FakeSession
+from tests.fixtures.fake_api import (
+    COMPARE,
+    HEALTH_DEGRADED,
+    HEALTH_OK,
+    FakeResponse,
+    FakeSession,
+)
 from tests.unit.test_app_reports import _metrics, _val, _write
 
 APP = Path(__file__).resolve().parents[2] / "app" / "streamlit_app.py"
@@ -281,6 +287,7 @@ def test_file_tab_without_a_file_asks_for_one(monkeypatch, reports):
     ("status", "detail"),
     [
         (413, "Fichier trop volumineux : 2000000 octets au maximum."),
+        (413, "Trop de titres : 100 au maximum par lot."),
         (415, "Format de fichier non pris en charge : extensions acceptées .csv et .txt."),
         (422, "Titres invalides (entre 3 et 300 caractères) aux lignes : 2."),
     ],
@@ -331,7 +338,7 @@ def test_unreachable_api_offers_a_retry_that_calls_health_again(monkeypatch, rep
     session = FakeSession.failing(requests.ConnectionError("refused"))
     at = _app(monkeypatch, session, reports)
 
-    assert "en veille" in _texts(at.sidebar.info)
+    assert "L'API se réveille, environ 1 min" in _texts(at.sidebar.info)
     retry = at.sidebar.button(key="retry-api")
     calls_before = len(session.calls)
 
@@ -339,3 +346,78 @@ def test_unreachable_api_offers_a_retry_that_calls_health_again(monkeypatch, rep
 
     assert not at.exception
     assert len(session.calls) > calls_before  # /health was asked again
+
+
+# --- Cold start of the API (T26) --------------------------------------------------------------
+
+
+def test_sleeping_api_says_it_is_waking_up_and_retry_calls_health_again(monkeypatch, reports):
+    session = FakeSession.failing(requests.ReadTimeout("still asleep"))
+    at = _app(monkeypatch, session, reports)
+
+    assert not at.exception
+    assert "L'API se réveille, environ 1 min" in _texts(at.sidebar.info)
+    assert not at.sidebar.code  # no local start hint: the API exists, it is only asleep
+    assert "make serve" not in _texts(at.sidebar.error)
+
+    session.routes = FakeSession.healthy().routes  # awake now
+    at = at.sidebar.button(key="retry-api").click().run()
+
+    assert not at.exception
+    assert [c.url for c in session.calls if c.url.endswith("/health")][1:]
+    assert "ok" in _texts(at.sidebar.success)
+
+
+def test_timeout_of_a_request_shows_the_waking_message(monkeypatch, reports):
+    session = FakeSession.healthy()
+    session.routes[("POST", "/predict/compare")] = requests.ReadTimeout("slow")
+
+    at = _suggest(_app(monkeypatch, session, reports))
+
+    assert not at.exception
+    assert "L'API se réveille, environ 1 min" in _texts(at.main.error)
+
+
+@pytest.mark.parametrize("route", [("GET", "/health"), ("POST", "/predict/compare")])
+def test_unexpected_error_never_shows_a_traceback(monkeypatch, reports, route):
+    session = FakeSession.healthy()
+    session.routes[route] = RuntimeError("secret /internal/path")
+
+    at = _app(monkeypatch, session, reports)
+    if route[0] == "POST":
+        at = _suggest(at)
+
+    assert not at.exception
+    shown = _texts(at.error)
+    assert "erreur inattendue" in shown
+    assert "RuntimeError" not in shown and "secret" not in shown
+    assert at.button(key="retry-error")
+
+
+def test_an_api_serving_two_models_renders_both_columns_and_choices(monkeypatch, reports):
+    """Render serves minilm_linear and naive only (T26)."""
+    served = ["minilm_linear", "naive"]
+    health = {**HEALTH_OK, "models_loaded": served}
+    session = FakeSession.healthy(health)
+    predictions = [p for p in COMPARE["predictions"] if p["model"] in served]
+    session.routes[("POST", "/predict/compare")] = FakeResponse(200, {"predictions": predictions})
+    _with_upload(monkeypatch, None)
+
+    at = _suggest(_app(monkeypatch, session, reports))
+
+    assert not at.exception and not at.error
+    headers = [m.value for m in at.markdown if m.value.startswith("#### ")]
+    assert [h.split()[1] for h in headers] == served
+    assert list(at.selectbox(key="file_model").options) == served
+
+
+def test_a_file_timeout_shows_its_own_message(monkeypatch, reports):
+    session = FakeSession.healthy()
+    session.routes[("POST", "/predict/file")] = requests.ReadTimeout("slow")
+    _with_upload(monkeypatch, FakeUpload("titles.txt", b"one title"))
+
+    at = _predict_file(_app(monkeypatch, session, reports))
+
+    assert not at.exception
+    assert "Réduisez le nombre de lignes" in _texts(at.main.error)
+    assert "réveille" not in _texts(at.main.error)

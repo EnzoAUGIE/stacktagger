@@ -10,7 +10,7 @@
 ## Commandes
 | Action | Commande |
 |--------|----------|
-| Installer | `make setup` (= `uv sync --extra dl --extra app --extra dev`) |
+| Installer | `make setup` (= `uv sync --extra dl --extra app --extra serve --extra dev`) |
 | Données | `make data` |
 | Entraîner | `make train-baseline` · `make train-bert` |
 | Évaluer | `make evaluate` (→ `reports/`) |

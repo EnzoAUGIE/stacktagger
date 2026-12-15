@@ -310,3 +310,43 @@ def test_a_batch_logs_one_batch_prediction_event_with_counts_only(client, caplog
     [record] = [r for r in caplog.records if getattr(r, "event", None) == "batch_prediction"]
     assert (record.model, record.n_titles, record.source) == ("minilm_linear", 3, "file")
     assert not hasattr(record, "title") and not hasattr(record, "tags")
+
+
+# --- chunked prediction (T26) --------------------------------------------------------------------
+
+
+class _Recording(KeywordModel):
+    """``KeywordModel`` remembering the size of each ``predict_proba`` call."""
+
+    def __init__(self, *args) -> None:
+        super().__init__(*args)
+        self.sizes: list[int] = []
+
+    def predict_proba(self, texts):
+        self.sizes.append(len(texts))
+        return super().predict_proba(texts)
+
+
+@pytest.mark.parametrize("route", ["/predict/batch", "/predict/file"])
+def test_a_batch_reaches_the_model_in_chunks_of_the_configured_size(tmp_path, route):
+    model = _Recording(LABELS, {}, 0)
+    service = _service(tmp_path, limits=UploadLimits(max_bytes=1_000, max_titles=10))
+    service.models["minilm_linear"] = model
+    service.batch_chunk_size = 3
+    client = TestClient(create_app(service))
+    titles = [f"{LABELS[i % len(LABELS)]} question {i}" for i in range(7)]
+
+    if route == "/predict/batch":
+        response = client.post(route, json={"titles": titles})
+    else:
+        response = _upload(client, "titles.txt", "\n".join(titles))
+
+    assert response.status_code == 200
+    assert model.sizes == [3, 3, 1]
+    body = response.json()
+    assert body["n_titles"] == 7
+    assert [p["index"] for p in body["predictions"]] == list(range(7))
+    assert [p["title"] for p in body["predictions"]] == titles
+    for prediction in body["predictions"]:
+        single = client.post("/predict", json={"title": prediction["title"]})
+        assert prediction["tags"] == single.json()["tags"]

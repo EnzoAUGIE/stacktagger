@@ -18,6 +18,7 @@ VALID_SERVING = {
     "log_level": "INFO",
     "max_upload_bytes": 2_000_000,
     "max_batch_titles": 1000,
+    "batch_chunk_size": 64,
 }
 
 
@@ -94,3 +95,4 @@ def test_real_serving_yaml_declares_the_documented_limits(real_config):
     serving = load_serving_config(real_config)
     assert serving.max_upload_bytes == 2_000_000
     assert serving.max_batch_titles == 1000
+    assert serving.batch_chunk_size == 64

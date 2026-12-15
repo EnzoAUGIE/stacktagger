@@ -135,3 +135,8 @@ T00 ─▶ T01 ─▶ T02 ─┬─▶ T03 ─┬─▶ T04 (M0)
 ### T25 — CI : actions épinglées par SHA, dependabot et corrections SonarCloud · MUST
 - SHA complets, `permissions: contents: read`, dependabot, S5145, S8705, S930.
 - **Critères :** voir l'issue #30.
+
+### T26 — Déploiement gratuit sur Render avec encodeur MiniLM en ONNX Runtime · MUST
+- `deploy/render/`, `render.yaml`, encodeur ONNX et parité sur Val, mesures sous 512 Mo et 0,1 CPU, job CI `render`, ADR 0006. Dépend de T24 et T25.
+- **Critères :** voir l'issue #31.
+

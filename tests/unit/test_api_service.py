@@ -46,7 +46,7 @@ def _constant() -> ConstantModel:
 
 def _serving(models: list[str], default: str = "minilm_linear", **kw) -> ServingConfig:
     base = {"similarity": True, "host": "127.0.0.1", "port": 8000, "log_level": "INFO"}
-    base |= {"max_upload_bytes": 2_000_000, "max_batch_titles": 1000}
+    base |= {"max_upload_bytes": 2_000_000, "max_batch_titles": 1000, "batch_chunk_size": 64}
     return ServingConfig(models=models, default_model=default, **{**base, **kw})
 
 
@@ -454,3 +454,14 @@ def test_from_config_passes_the_serving_limits_to_the_service(tmp_project):
     serving = _serving(["naive"], default="naive", max_upload_bytes=500, max_batch_titles=3)
     service = TaggingService.from_config(tmp_project, serving, loader=lambda n, c: _constant())
     assert service.limits == UploadLimits(max_bytes=500, max_titles=3)
+
+
+def test_from_config_hands_the_batch_chunk_size_to_the_service(tmp_project):
+    serving = _serving(["naive"], default="naive", batch_chunk_size=5)
+    service = TaggingService.from_config(tmp_project, serving, loader=lambda *_: _constant())
+    assert service.batch_chunk_size == 5
+
+
+def test_the_batch_chunk_size_must_be_positive():
+    with pytest.raises(ValueError, match="batch_chunk_size"):
+        _serving(["naive"], default="naive", batch_chunk_size=0)

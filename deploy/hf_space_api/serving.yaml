@@ -9,4 +9,5 @@ port: 7860
 log_level: INFO
 max_upload_bytes: 2000000
 max_batch_titles: 1000
+batch_chunk_size: 64              # titres par appel au modèle dans un lot (mémoire bornée, T26)
 cors_origins: ["https://enzoaugie-stacktagger.hf.space"]

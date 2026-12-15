@@ -2656,6 +2656,7 @@ dev = [
     { name = "ipykernel" },
     { name = "nbconvert" },
     { name = "nbformat" },
+    { name = "onnx" },
     { name = "pytest" },
     { name = "pytest-cov" },
     { name = "ruff" },
@@ -2672,6 +2673,11 @@ extra = [
     { name = "onnxruntime" },
     { name = "optimum", extra = ["onnxruntime"] },
 ]
+serve = [
+    { name = "huggingface-hub" },
+    { name = "onnxruntime" },
+    { name = "tokenizers" },
+]
 
 [package.metadata]
 requires-dist = [
@@ -2680,6 +2686,7 @@ requires-dist = [
     { name = "fastapi" },
     { name = "httpx", marker = "extra == 'dev'" },
     { name = "huggingface-hub", marker = "extra == 'dl'", specifier = ">=0.36.2" },
+    { name = "huggingface-hub", marker = "extra == 'serve'", specifier = ">=0.36.2" },
     { name = "ipykernel", marker = "extra == 'dev'" },
     { name = "iterative-stratification" },
     { name = "matplotlib" },
@@ -2687,7 +2694,9 @@ requires-dist = [
     { name = "nbconvert", marker = "extra == 'dev'" },
     { name = "nbformat", marker = "extra == 'dev'" },
     { name = "numpy" },
+    { name = "onnx", marker = "extra == 'dev'" },
     { name = "onnxruntime", marker = "extra == 'extra'" },
+    { name = "onnxruntime", marker = "extra == 'serve'" },
     { name = "optimum", extras = ["onnxruntime"], marker = "extra == 'extra'" },
     { name = "pandas" },
     { name = "pyarrow" },
@@ -2702,11 +2711,12 @@ requires-dist = [
     { name = "seaborn" },
     { name = "sentence-transformers", marker = "extra == 'dl'" },
     { name = "streamlit", marker = "extra == 'app'" },
+    { name = "tokenizers", marker = "extra == 'serve'" },
     { name = "torch", marker = "extra == 'dl'" },
     { name = "transformers", marker = "extra == 'dl'" },
     { name = "uvicorn", extras = ["standard"] },
 ]
-provides-extras = ["dl", "app", "dev", "extra"]
+provides-extras = ["dl", "app", "serve", "dev", "extra"]
 
 [[package]]
 name = "starlette"
