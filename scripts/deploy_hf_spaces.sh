@@ -49,7 +49,7 @@ stage() {
 
 upload() { # $1 = push|dry
   local flag=""
-  [ "$1" = "push" ] && flag="--push"
+  [[ "$1" = "push" ]] && flag="--push"
   (cd "$ROOT" && PYTHONPATH="$ROOT/src" uv run python "$ROOT/scripts/_hf_upload_space.py" $flag \
     "$API_SPACE=$OUT/api" "$UI_SPACE=$OUT/ui")
 }
