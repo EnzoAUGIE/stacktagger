@@ -171,3 +171,31 @@ def test_docker_job_checks_degraded_health_without_models():
 def test_test_job_does_not_install_dl():
     syncs = [s["run"] for s in _ci_job("test")["steps"] if s.get("run", "").startswith("uv sync")]
     assert syncs and all("--extra dl" not in s for s in syncs)
+
+
+# --- Installations with hashes, wheels only (Sonar S8541, S8544) -----------------------------
+
+HASHED_DOCKERFILES = [
+    "docker/api.Dockerfile",
+    "docker/app.Dockerfile",
+    "deploy/render/api.Dockerfile",
+    "deploy/render/ui.Dockerfile",
+    "deploy/hf_space_api/Dockerfile",
+    "deploy/hf_space_ui/Dockerfile",
+]
+
+
+@pytest.mark.parametrize("dockerfile", HASHED_DOCKERFILES)
+def test_dependencies_are_installed_from_the_lock_hashes_and_wheels_only(dockerfile):
+    text = (ROOT / dockerfile).read_text(encoding="utf-8")
+    assert "--no-hashes" not in text
+    assert "--require-hashes" in text
+    assert "--no-build" in text
+
+
+@pytest.mark.parametrize("dockerfile", HASHED_DOCKERFILES)
+def test_every_uv_pip_install_forbids_building_from_source(dockerfile):
+    text = (ROOT / dockerfile).read_text(encoding="utf-8").replace("\\\n", " ")
+    installs = [line for line in text.splitlines() if "uv pip install" in line]
+    assert installs
+    assert all("--no-build" in line for line in installs)

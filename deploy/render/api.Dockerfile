@@ -27,10 +27,12 @@ RUN uv venv --python /usr/local/bin/python3.11 /opt/venv
 
 RUN --mount=type=cache,target=/root/.cache/uv \
     set -eu; \
-    # 1. Paquets exacts du lock (base + extra serve), sans modifier le lock ni résoudre.
-    uv export --frozen --no-dev --extra serve --no-emit-project --no-hashes --no-annotate \
+    # 1. Paquets exacts du lock (base + extra serve) avec leurs hashes, sans modifier le lock ni
+    #    résoudre ; roues seulement (--no-build), aucun script de build n'est exécuté.
+    uv export --frozen --no-dev --extra serve --no-emit-project --no-annotate \
         --no-header -o /tmp/req.txt >/dev/null; \
-    uv pip install --python /opt/venv/bin/python --no-deps -r /tmp/req.txt; \
+    uv pip install --python /opt/venv/bin/python --no-deps --no-build --require-hashes \
+        -r /tmp/req.txt; \
     uv pip check --python /opt/venv/bin/python; \
     # 2. Garde-fous : aucun paquet torch, et les modules servis s'importent.
     /opt/venv/bin/python -c "import importlib.util as u, sys; heavy = [m for m in ('torch', 'transformers', 'sentence_transformers') if u.find_spec(m)]; sys.exit(f'paquets lourds présents : {heavy}' if heavy else 0)"; \

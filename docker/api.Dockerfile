@@ -28,19 +28,24 @@ RUN uv venv --python /usr/local/bin/python3.11 /opt/venv
 
 RUN --mount=type=cache,target=/root/.cache/uv \
     set -eu; \
-    # 1. Paquets exacts du lock (base + extra dl), sans modifier le lock.
-    uv export --frozen --no-dev --extra dl --no-emit-project --no-hashes --no-annotate \
+    # 1. Paquets exacts du lock (base + extra dl), avec leurs hashes, sans modifier le lock.
+    uv export --frozen --no-dev --extra dl --no-emit-project --no-annotate \
         --no-header -o /tmp/req.txt >/dev/null; \
     # 2. Version de torch dérivée du lock (échec explicite si absente).
     TORCH_REQ="$(grep -E '^torch==' /tmp/req.txt | cut -d' ' -f1)"; \
     if [ -z "$TORCH_REQ" ]; then echo "torch introuvable dans uv.lock" >&2; exit 1; fi; \
-    # 3. Retrait de torch et de ses dépendances CUDA (triton, nvidia-*, cuda-*).
-    grep -vE '^(torch|triton)==|^(nvidia-|cuda-)' /tmp/req.txt > /tmp/req-cpu.txt; \
-    # 4. Torch CPU depuis l'index PyTorch ; "==X.Y.Z" accepte "X.Y.Z+cpu" (PEP 440).
-    uv pip install --python /opt/venv/bin/python --no-deps \
+    # 3. Retrait de torch et de ses dépendances CUDA (triton, nvidia-*, cuda-*) : une entrée
+    #    occupe plusieurs lignes (ligne du paquet, puis ses --hash en retrait).
+    awk '/^[^[:space:]]/ {skip = ($0 ~ /^(torch|triton)==/ || $0 ~ /^(nvidia-|cuda-)/)} !skip' \
+        /tmp/req.txt > /tmp/req-cpu.txt; \
+    # 4. Torch CPU depuis l'index PyTorch ; "==X.Y.Z" accepte "X.Y.Z+cpu" (PEP 440). Roues
+    #    seulement (--no-build). EXCEPTION : pas de --require-hashes, car le lock ne contient que
+    #    les hashes des roues CUDA de PyPI, pas ceux des roues +cpu de l'index PyTorch.
+    uv pip install --python /opt/venv/bin/python --no-deps --no-build \
         --index-url https://download.pytorch.org/whl/cpu "$TORCH_REQ"; \
-    # 5. Le reste depuis PyPI, aux versions du lock.
-    uv pip install --python /opt/venv/bin/python --no-deps -r /tmp/req-cpu.txt; \
+    # 5. Le reste depuis PyPI, aux versions et aux hashes du lock, roues seulement.
+    uv pip install --python /opt/venv/bin/python --no-deps --no-build --require-hashes \
+        -r /tmp/req-cpu.txt; \
     # 6. Garde-fous : dépendances cohérentes, torch sans CUDA, aucun paquet CUDA installé.
     uv pip check --python /opt/venv/bin/python; \
     /opt/venv/bin/python -c "import torch, sys; sys.exit(0 if torch.version.cuda is None else 'torch CUDA installé')"; \

@@ -34,6 +34,10 @@ serve = ["onnxruntime", "tokenizers", "huggingface-hub>=0.36.2"]
 dev = ["pytest", "pytest-cov", "ruff", "httpx", "ipykernel", "nbconvert", "nbformat", "onnx"]
 extra = ["bertopic", "onnxruntime", "optimum[onnxruntime]"]
 
+[dependency-groups]
+# Closure of streamlit alone, exported with hashes for the demo images (no torch, mlflow, sklearn).
+ui = ["streamlit"]
+
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"

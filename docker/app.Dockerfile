@@ -25,9 +25,12 @@ RUN uv venv --python /usr/local/bin/python3.11 /opt/venv
 
 RUN --mount=type=cache,target=/root/.cache/uv \
     set -eu; \
-    uv export --frozen --no-dev --extra app --no-emit-project --no-hashes --no-annotate \
-        --no-header -o /tmp/constraints.txt >/dev/null; \
-    uv pip install --python /opt/venv/bin/python --constraint /tmp/constraints.txt streamlit; \
+    # Fermeture de streamlit seule (groupe ui de pyproject.toml) : versions et hashes du lock,
+    # roues seulement (--no-build), aucun script de build n'est exécuté.
+    uv export --frozen --only-group ui --no-emit-project --no-annotate --no-header \
+        -o /tmp/req.txt >/dev/null; \
+    uv pip install --python /opt/venv/bin/python --no-deps --no-build --require-hashes \
+        -r /tmp/req.txt; \
     uv pip check --python /opt/venv/bin/python; \
     # Garde-fous : ni torch, ni mlflow, ni scikit-learn ; les modules de la démo s'importent.
     /opt/venv/bin/python -c "import importlib.util as u, sys; heavy = [m for m in ('torch', 'mlflow', 'sklearn') if u.find_spec(m)]; sys.exit(f'paquets lourds présents : {heavy}' if heavy else 0)"; \
