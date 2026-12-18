@@ -1,0 +1,2 @@
+models: [minilm_linear, naive]
+default_model: minilm_linear
