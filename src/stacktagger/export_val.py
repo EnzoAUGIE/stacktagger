@@ -55,7 +55,20 @@ def _entry(meta: dict[str, Any], model_dir: Path) -> dict[str, Any]:
     entry["ranking"] = val.get("ranking")
     entry.update({key: meta.get(key) for key in _OPS_KEYS})
     entry["seeds"] = _seeds(meta, model_dir)
+    _copy_breakdown(meta, entry)
     return entry
+
+
+def _copy_breakdown(meta: dict[str, Any], entry: dict[str, Any]) -> None:
+    """Copy the v2 sections (labelled questions, out-of-space rate) when they exist."""
+    labelled = meta.get("val_labelled")
+    if isinstance(labelled, dict):
+        classification = labelled.get("classification")
+        if isinstance(classification, dict):
+            classification = {k: v for k, v in classification.items() if k != "per_tag_f1"}
+        entry["val_labelled"] = {**labelled, "classification": classification}
+    if "val_out_of_space" in meta:
+        entry["val_out_of_space"] = meta["val_out_of_space"]
 
 
 def collect_val_metrics(models_dir: Path) -> dict[str, Any]:

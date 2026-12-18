@@ -12,9 +12,17 @@ import time
 from datetime import UTC, datetime
 from typing import Any
 
+import numpy as np
+
 from stacktagger.config import Config, load_config, set_global_seed, setup_logging
-from stacktagger.data.load import load_split
-from stacktagger.metrics import apply_thresholds, classification_metrics, ranking_metrics
+from stacktagger.data.load import SplitData, load_split
+from stacktagger.metrics import (
+    apply_thresholds,
+    classification_metrics,
+    labelled_mask,
+    out_of_space_metrics,
+    ranking_metrics,
+)
 from stacktagger.models.checkpoint import CheckpointError
 from stacktagger.models.registry import (
     ModelUnavailableError,
@@ -27,6 +35,27 @@ from stacktagger.tracking import log_metrics, log_params, log_split_metrics, mlf
 logger = logging.getLogger(__name__)
 
 TRAIN_META_FILE = "train_meta.json"
+
+
+def _val_breakdown(val: SplitData, scores: np.ndarray, thresholds: np.ndarray) -> dict[str, Any]:
+    """Val metrics of the labelled questions and out-of-space rate, when Val has Negatives.
+
+    ``val`` stays the tuning objective on the whole Val; P@k, LRAP and samples-F1 only make sense
+    on questions that have labels, hence the separate sections. Empty (v1) if Val has no row
+    without label.
+    """
+    mask = labelled_mask(val.Y)
+    if mask.all():
+        return {}
+    Y_pred = apply_thresholds(scores, thresholds)
+    return {
+        "val_labelled": {
+            "n": int(mask.sum()),
+            "classification": classification_metrics(val.Y[mask], Y_pred[mask], val.labels),
+            "ranking": ranking_metrics(val.Y[mask], scores[mask]),
+        },
+        "val_out_of_space": out_of_space_metrics(Y_pred[~mask], val.labels),
+    }
 
 
 def train_model(name: str, cfg: Config, *, resume: bool = False) -> dict[str, Any]:
@@ -58,6 +87,7 @@ def train_model(name: str, cfg: Config, *, resume: bool = False) -> dict[str, An
             ),
             "ranking": ranking_metrics(val.Y, scores),
         }
+        breakdown = _val_breakdown(val, scores, model.thresholds)
         model_dir = cfg.paths.models_dir / name
         model.save(model_dir)
 
@@ -73,11 +103,22 @@ def train_model(name: str, cfg: Config, *, resume: bool = False) -> dict[str, An
             "n_train": len(train.titles),
             "n_val": len(val.titles),
             "val": val_metrics,
+            **breakdown,
             "mlflow_run_id": run.info.run_id if run is not None else None,
         }
         (model_dir / TRAIN_META_FILE).write_text(json.dumps(meta, indent=2), encoding="utf-8")
         log_params(run, {"seed": cfg.seed, **{f"model.{k}": v for k, v in meta["params"].items()}})
         log_split_metrics(run, val_metrics, "val")
+        if breakdown:
+            log_split_metrics(run, breakdown["val_labelled"], "val_labelled")
+            log_metrics(
+                run,
+                {
+                    "val_out_of_space": {
+                        "rate": breakdown["val_out_of_space"]["rate_any_prediction"]
+                    }
+                },
+            )
         log_metrics(run, {"train_time_s": train_time_s})
 
     logger.info(
