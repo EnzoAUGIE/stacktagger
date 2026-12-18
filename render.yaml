@@ -49,6 +49,7 @@ services:
         - configs/**
         - deploy/render/**
         - reports/**
+        - reports/v2/threshold_curve.json
         - pyproject.toml
         - uv.lock
     envVars:

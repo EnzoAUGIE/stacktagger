@@ -107,6 +107,7 @@ def test_render_serves_only_published_models():
         "!reports/drift_recent.json",
         "!reports/v2/metrics/",
         "!reports/v2/val_metrics.json",
+        "!reports/v2/threshold_curve.json",
         "!configs/",
     ],
 )
@@ -245,7 +246,9 @@ def test_ui_service_shows_the_reports_of_the_generation_served_by_the_api():
     assert set(ui) == {"API_URL", "STACKTAGGER_CONFIG"}
     assert ui["STACKTAGGER_CONFIG"]["value"] == api["STACKTAGGER_CONFIG"]["value"]
     assert "STACKTAGGER_CONFIG" not in _env(UI_DOCKERFILE)  # set by render.yaml only
-    assert "configs/**" in _services()["stacktagger-ui"]["buildFilter"]["paths"]
+    paths = _services()["stacktagger-ui"]["buildFilter"]["paths"]
+    assert "configs/**" in paths
+    assert "reports/v2/threshold_curve.json" in paths
 
 
 def test_ui_image_copies_every_report_and_config_the_served_generation_reads():
@@ -257,6 +260,8 @@ def test_ui_image_copies_every_report_and_config_the_served_generation_reads():
     copied = " ".join(_instructions(UI_DOCKERFILE))
     needed = [config, config.parent / "config.yaml", served.metrics_dir, served.val_metrics]
     needed.append(served.drift_report)
+    assert served.threshold_curve is not None
+    needed.append(served.threshold_curve)
     for path in needed:
         assert path.exists(), path
         assert f"{path.relative_to(ROOT).as_posix()}" in copied, path
