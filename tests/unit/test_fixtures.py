@@ -69,7 +69,8 @@ def test_mini_csv_has_a_question_with_only_rare_tags(mini_csv_path):
 def test_tmp_project_points_every_path_under_tmp_path(tmp_project, tmp_path):
     assert tmp_project.root == tmp_path
     for value in tmp_project.paths.model_dump().values():
-        assert tmp_path in value.parents
+        if value is not None:  # optional paths of the v2 generation are unset in v1
+            assert tmp_path in value.parents
     assert tmp_project.labels.top_k == 5
     assert tmp_project.mlflow.enabled is False
     assert tmp_project.seed == 42
