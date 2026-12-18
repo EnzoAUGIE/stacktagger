@@ -226,3 +226,59 @@ def test_main_builds_the_v2_artifacts_from_the_config_in_the_environment(v2, mon
 def test_dataset_ids_are_all_distinct(v2):
     build_dataset_v2(v2)
     assert load_dataset(v2)["post_id"].is_unique
+
+
+# --- invariants of the split (the controls that raise RuntimeError) ------------------------------
+
+
+def _categories():
+    return {
+        "train": {"historical": ["1"], "recent_labelled": ["r-1"], "recent_negative": ["r-2"]},
+        "val": {"historical": ["2"], "recent_labelled": ["r-3"], "recent_negative": ["r-4"]},
+        "test": {"historical": [], "recent_labelled": ["r-5"], "recent_negative": ["r-6"]},
+    }
+
+
+def _check(categories, **overrides):
+    import pandas as pd
+
+    from stacktagger.data.make_dataset_v2 import _check as check
+
+    recent = pd.DataFrame({"post_id": [f"r-{i}" for i in range(1, 7)]})
+    args = {"historical_out_of_space": set(), "v1_test": {"99"}} | overrides
+    check(categories, recent, args["historical_out_of_space"], args["v1_test"])
+
+
+def test_the_valid_composition_passes_the_invariants():
+    _check(_categories())
+
+
+@pytest.mark.parametrize(
+    ("mutate", "message"),
+    [
+        (lambda c: c["val"]["recent_labelled"].append("r-1"), "disjoint"),
+        (lambda c: c["train"]["recent_labelled"].remove("r-1"), "exactly one part"),
+        (lambda c: c["test"]["historical"].append("7"), "recent questions only"),
+        (
+            lambda c: (
+                c["test"]["recent_negative"].clear() or c["val"]["recent_negative"].append("r-6")
+            ),
+            "Negative",
+        ),
+    ],
+)
+def test_a_broken_split_raises_a_runtime_error(mutate, message):
+    categories = _categories()
+    mutate(categories)
+    with pytest.raises(RuntimeError, match=message):
+        _check(categories)
+
+
+def test_a_v1_test_question_in_train_or_val_raises():
+    with pytest.raises(RuntimeError, match="v1 Test"):
+        _check(_categories(), v1_test={"1"})
+
+
+def test_a_historical_out_of_space_question_in_the_split_raises():
+    with pytest.raises(RuntimeError, match="out-of-space"):
+        _check(_categories(), historical_out_of_space={"2"})
