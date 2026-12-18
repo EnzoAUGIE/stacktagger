@@ -56,9 +56,13 @@ class DriftVerdict:
         )
 
 
-def _read_json(path: Path | None, what: str) -> dict[str, Any]:
+def _required(path: Path | None, what: str) -> Path:
     if path is None:
         raise GuardConfigError(f"chemin de {what} absent de la configuration")
+    return path
+
+
+def _read_json(path: Path, what: str) -> dict[str, Any]:
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError as exc:
@@ -79,9 +83,8 @@ def _pick(payload: dict[str, Any], keys: tuple[str, ...], path: Path) -> Any:
     return node
 
 
-def _micro_f1(path: Path | None, keys: tuple[str, ...], what: str, split: str | None) -> float:
+def _micro_f1(path: Path, keys: tuple[str, ...], what: str, split: str | None) -> float:
     payload = _read_json(path, what)
-    assert path is not None
     if split is not None and payload.get("split") != split:
         raise GuardConfigError(f"{path} : split {payload.get('split')!r} au lieu de {split!r}")
     value = _pick(payload, keys, path)
@@ -132,11 +135,10 @@ def check_drift(cfg: Config) -> DriftVerdict:
         ref_path = cfg.paths.metrics_dir / f"{model}.json"
         ref_keys = ("classification", "micro_f1")
         reference = _micro_f1(ref_path, ref_keys, "métriques v1", "test")
-        recent_path = cfg.paths.drift_report
+        recent_path = _required(cfg.paths.drift_report, "rapport de dérive")
         recent_keys = ("models", model, "recent", "micro_f1")
         recent = _micro_f1(recent_path, recent_keys, "rapport de dérive", None)
         root = cfg.root
-    assert ref_path is not None and recent_path is not None
 
     drop = round(100 * (reference - recent), DROP_DECIMALS)
     return DriftVerdict(
@@ -170,9 +172,14 @@ def _write_summary(verdict: DriftVerdict) -> None:
         handle.write("\n".join(lines) + "\n")
 
 
+def _escape(text: str) -> str:
+    """Escape a workflow-command payload (``%``, CR, LF) per the GitHub protocol."""
+    return text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+
 def _annotate(level: str, title: str, message: str) -> None:
     """GitHub workflow command: shown at the top of the run page."""
-    sys.stdout.write(f"::{level} title={title}::{message}\n")
+    sys.stdout.write(f"::{level} title={_escape(title)}::{_escape(message)}\n")
 
 
 def main(argv: list[str] | None = None) -> int:

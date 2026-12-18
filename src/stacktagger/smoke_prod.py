@@ -163,9 +163,14 @@ def check_predict(
     return SmokeResult(True, "predict", f"ok, {expected_tag!r} dans le top {EXPECTED_RANK}")
 
 
+def _escape(text: str) -> str:
+    """Escape a workflow-command payload (``%``, CR, LF) per the GitHub protocol."""
+    return text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+
 def _annotate(result: SmokeResult) -> None:
     """GitHub workflow command: shown at the top of the run page."""
-    sys.stdout.write(f"::error::{result.step} : {result.detail}\n")
+    sys.stdout.write(f"::error::{_escape(f'{result.step} : {result.detail}')}\n")
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -314,3 +314,10 @@ def test_module_imports_no_model_no_data_module_and_no_pandas():
     roots = {name.split(".")[0] for name in imported}
     assert not roots & {"pandas", "numpy", "torch", "csv"}
     assert not [m for m in imported if m.startswith(("stacktagger.models", "stacktagger.data"))]
+
+
+def test_annotations_escape_percent_and_line_breaks(capsys):
+    from stacktagger.drift_guard import _annotate
+
+    _annotate("error", "a%b", "x\r\ny")
+    assert capsys.readouterr().out == "::error title=a%25b::x%0D%0Ay\n"

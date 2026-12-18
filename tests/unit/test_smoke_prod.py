@@ -322,3 +322,9 @@ def test_module_imports_only_the_standard_library_and_hardcodes_no_url():
             roots.add((node.module or "").split(".")[0])
     assert roots <= set(sys.stdlib_module_names)
     assert "onrender" not in path.read_text(encoding="utf-8")
+
+
+def test_annotation_escapes_percent_and_line_breaks(monkeypatch, capsys):
+    _install(monkeypatch, SmokeResult(False, "predict", "100%\nligne 2\r"))
+    assert main(ARGS) == 1
+    assert capsys.readouterr().out == "::error::predict : 100%25%0Aligne 2%0D\n"

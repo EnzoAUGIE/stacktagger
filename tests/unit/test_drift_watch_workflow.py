@@ -68,3 +68,8 @@ def test_does_not_re_evaluate_any_model():
     text = WORKFLOW.read_text(encoding="utf-8")
     for forbidden in ("make drift", "stacktagger.drift ", "stacktagger.evaluate", "make evaluate"):
         assert forbidden not in text
+
+
+def test_checkout_does_not_persist_credentials():
+    checkout = next(s for s in _steps() if s.get("uses", "").startswith("actions/checkout@"))
+    assert checkout["with"] == {"persist-credentials": False}

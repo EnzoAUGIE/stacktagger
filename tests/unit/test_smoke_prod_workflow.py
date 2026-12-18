@@ -15,9 +15,12 @@ def _workflow() -> dict:
     return yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
 
 
+def _steps() -> list[dict]:
+    return [s for job in _workflow()["jobs"].values() for s in job["steps"]]
+
+
 def _runs() -> list[str]:
-    steps = [s for job in _workflow()["jobs"].values() for s in job["steps"]]
-    return [s["run"] for s in steps if "run" in s]
+    return [s["run"] for s in _steps() if "run" in s]
 
 
 def test_triggers_are_exactly_schedule_and_manual_dispatch():
@@ -60,3 +63,8 @@ def test_calls_render_over_https_with_the_known_title_and_an_existing_module():
 
 def test_runs_without_installing_the_project():
     assert not any("uv " in run or "pip " in run for run in _runs())
+
+
+def test_checkout_does_not_persist_credentials():
+    checkout = next(s for s in _steps() if s.get("uses", "").startswith("actions/checkout@"))
+    assert checkout["with"] == {"persist-credentials": False}
