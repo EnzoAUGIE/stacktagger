@@ -7,7 +7,7 @@ contract, not hyperparameters, hence constants here.
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, StringConstraints
 
@@ -22,6 +22,18 @@ Title = Annotated[
         strip_whitespace=True, min_length=TITLE_MIN_LENGTH, max_length=TITLE_MAX_LENGTH
     ),
 ]
+Threshold = Annotated[
+    float,
+    Field(
+        gt=0.0,
+        lt=1.0,
+        description=(
+            "Global threshold in ]0, 1[ replacing every per-tag calibrated threshold for "
+            "`above_threshold`; the calibrated thresholds are used when omitted."
+        ),
+    ),
+]
+ThresholdMode = Literal["calibrated", "global"]
 TopK = Annotated[int, Field(ge=1, le=MAX_RESULTS, description="Number of tags of the Suggestion.")]
 
 
@@ -31,6 +43,7 @@ class PredictRequest(BaseModel):
         default=None, description="Registry name; the service default model when omitted."
     )
     top_k: TopK = DEFAULT_TOP_K
+    threshold: Threshold | None = None
 
 
 class BatchPredictRequest(BaseModel):
@@ -39,11 +52,13 @@ class BatchPredictRequest(BaseModel):
         default=None, description="Registry name; the service default model when omitted."
     )
     top_k: TopK = DEFAULT_TOP_K
+    threshold: Threshold | None = None
 
 
 class CompareRequest(BaseModel):
     title: Title
     top_k: TopK = DEFAULT_TOP_K
+    threshold: Threshold | None = None
 
 
 class SimilarRequest(BaseModel):
@@ -66,6 +81,10 @@ class PredictResponse(BaseModel):
     model: str
     tags: list[TagScore]
     latency_ms: float
+    threshold_mode: ThresholdMode = "calibrated"
+    threshold_used: float | None = Field(
+        default=None, description="The global threshold applied; null in calibrated mode."
+    )
 
 
 class CompareResponse(BaseModel):
@@ -111,3 +130,7 @@ class BatchPredictResponse(BaseModel):
     n_titles: int
     predictions: list[TitlePrediction]
     latency_ms: float = Field(description="Whole batch.")
+    threshold_mode: ThresholdMode = "calibrated"
+    threshold_used: float | None = Field(
+        default=None, description="The global threshold applied; null in calibrated mode."
+    )

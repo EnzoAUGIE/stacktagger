@@ -61,7 +61,15 @@ def test_batch_returns_one_suggestion_per_title_in_input_order(client):
     response = client.post("/predict/batch", json={"titles": TITLES, "top_k": 3})
     assert response.status_code == 200
     body = response.json()
-    assert set(body) == {"model", "n_titles", "predictions", "latency_ms"}
+    assert set(body) == {
+        "model",
+        "n_titles",
+        "predictions",
+        "latency_ms",
+        "threshold_mode",
+        "threshold_used",
+    }
+    assert body["threshold_mode"] == "calibrated" and body["threshold_used"] is None
     assert body["model"] == "minilm_linear" and body["n_titles"] == 3
     assert [p["index"] for p in body["predictions"]] == [0, 1, 2]
     assert [p["title"] for p in body["predictions"]] == TITLES
