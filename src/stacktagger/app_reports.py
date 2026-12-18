@@ -1,12 +1,17 @@
 """Reports read by the demo's comparison tab (T11). Every number comes from ``reports_dir``.
 
-Reads ``metrics/<name>.json`` (Test, schema v1), ``similarity.json`` (T09) and
-``val_metrics.json`` (copy of the Val metrics, ``make val-summary``), and nothing else.
+Reads the metrics of the four models (Test, schema v1), the similarity report, the Val metrics
+and, for a generation other than v1, the drift report: nothing else.
+
+The reports shown are those of the served generation: when ``STACKTAGGER_CONFIG`` is set (same
+variable as the API), the paths come from that config (``inherits`` resolved, paths relative to
+the project root = parent of the config directory). Without it, the historical layout of
+``REPORTS_DIR`` is kept (v1).
 
 Import constraint: this module runs in the light demo image, so it only imports the standard
-library and ``pandas`` (a streamlit dependency). ``REPORTS_DIR`` is read from the environment,
-not from ``configs/config.yaml`` (documented exception to rule 6); the file names are kept
-consistent with the config by tests.
+library, ``pandas`` (a streamlit dependency) and ``yaml``; it must not import
+``stacktagger.config`` (numpy, pydantic). ``REPORTS_DIR`` and ``STACKTAGGER_CONFIG`` are read
+from the environment (documented exception to rule 6).
 """
 
 from __future__ import annotations
@@ -20,6 +25,16 @@ from typing import Any
 import pandas as pd
 
 REPORTS_DIR_ENV = "REPORTS_DIR"
+CONFIG_ENV = "STACKTAGGER_CONFIG"  # same variable as the API (stacktagger.config.CONFIG_ENV_VAR)
+DEFAULT_GENERATION = "v1"
+MODEL_NAMES = ("naive", "tfidf_linear", "minilm_linear", "distilbert")
+V1_TEST_SUFFIX = "_test_v1"  # <model>_test_v1.json: v1 model on the v1 Test (annex file)
+V1_RECENT_SUFFIX = "_v1_on_test_recent"  # <model>_v1_on_test_recent.json (annex file)
+SPLIT_LABELS = {"test": "test", "test_recent": "test récent"}
+NO_SIMILARITY_NOTE = (
+    "aucun rapport de similarité pour la génération {generation} "
+    "(l'index est celui de v1, non réévalué)"
+)
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 RECOMMENDED_MODEL = "minilm_linear"  # fallback when /health is unreachable (= serving.yaml)
 METRICS_SUBDIR = "metrics"
@@ -66,11 +81,26 @@ class SimilarityReport:
 
 
 @dataclass(frozen=True)
+class ServedReports:
+    """Where the reports of the served generation live (resolved paths, nothing is read here)."""
+
+    generation: str
+    root: Path  # directory shown in the "no report" message
+    metrics_dir: Path
+    val_metrics: Path
+    similarity_report: Path
+    drift_report: Path | None = None
+
+
+@dataclass(frozen=True)
 class Comparison:
     models: list[ModelReport]
     similarity: SimilarityReport | None
     val_available: bool
     warnings: list[str] = field(default_factory=list)
+    generation: str = DEFAULT_GENERATION
+    split: str | None = None
+    similarity_note: str | None = None
 
     @property
     def empty(self) -> bool:
@@ -88,10 +118,89 @@ class Recommendation:
     best_val_model: str | None
 
 
+@dataclass(frozen=True)
+class Score:
+    micro_f1: float
+    ci95: tuple[float, float] | None
+    n_samples: int | None
+
+
+@dataclass(frozen=True)
+class Evolution:
+    """v1 -> v2 and drift figures of one model, each read from an existing report (or ``None``)."""
+
+    model: str
+    v1_on_v1_test: Score | None
+    v1_on_recent: Score | None
+    v2_on_recent: Score | None
+    recent_n_questions: int | None
+    guard_max_drop_points: float | None
+    guard_observed_drop_points: float | None
+
+
 def reports_dir_from_env() -> Path:
     """``$REPORTS_DIR``, else ``<project root>/reports``."""
     value = os.environ.get(REPORTS_DIR_ENV)
     return Path(value) if value else PROJECT_ROOT / "reports"
+
+
+def legacy_reports(reports_dir: Path) -> ServedReports:
+    """Historical layout (v1): ``metrics/``, ``val_metrics.json``, ``similarity.json``."""
+    return ServedReports(
+        generation=DEFAULT_GENERATION,
+        root=reports_dir,
+        metrics_dir=reports_dir / METRICS_SUBDIR,
+        val_metrics=reports_dir / VAL_METRICS_FILE,
+        similarity_report=reports_dir / SIMILARITY_FILE,
+    )
+
+
+def _read_yaml(path: Path) -> dict[str, Any]:
+    import yaml  # lazy: only needed when STACKTAGGER_CONFIG is set (import guard of the demo)
+
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError) as exc:
+        raise ValueError(f"configuration illisible : {path} ({exc.__class__.__name__})") from exc
+    if not isinstance(data, dict):
+        raise ValueError(f"configuration invalide : {path} n'est pas un objet YAML")
+    return data
+
+
+def served_reports_from_config(config_path: Path) -> ServedReports:
+    """Report paths of the generation described by ``config_path`` (one ``inherits`` level)."""
+    raw = _read_yaml(config_path)
+    parent_name = raw.pop("inherits", None)
+    paths: dict[str, Any] = {}
+    if parent_name:
+        paths.update(_read_yaml(config_path.parent / str(parent_name)).get("paths") or {})
+    paths.update(raw.get("paths") or {})
+    root = config_path.parent.parent
+    try:
+        metrics_dir, val_metrics, similarity = (
+            root / paths["metrics_dir"],
+            root / paths["val_metrics"],
+            root / paths["similarity_report"],
+        )
+    except KeyError as exc:
+        raise ValueError(f"configuration invalide : paths.{exc.args[0]} manquant") from exc
+    drift = paths.get("drift_report")
+    return ServedReports(
+        generation=str(raw.get("generation") or DEFAULT_GENERATION),
+        root=metrics_dir.parent,
+        metrics_dir=metrics_dir,
+        val_metrics=val_metrics,
+        similarity_report=similarity,
+        drift_report=root / drift if drift else None,
+    )
+
+
+def served_reports_from_env() -> ServedReports:
+    """Reports of the served generation: ``$STACKTAGGER_CONFIG`` if set, else ``$REPORTS_DIR``."""
+    config = os.environ.get(CONFIG_ENV)
+    if config:
+        return served_reports_from_config(Path(config))
+    return legacy_reports(reports_dir_from_env())
 
 
 def _get(data: Any, *keys: str) -> Any:
@@ -124,8 +233,7 @@ def _read(path: Path, warnings: list[str]) -> dict[str, Any] | None:
     return data
 
 
-def _val_models(reports_dir: Path, warnings: list[str]) -> dict[str, Any] | None:
-    path = reports_dir / VAL_METRICS_FILE
+def _val_models(path: Path, warnings: list[str]) -> dict[str, Any] | None:
     if not path.is_file():
         warnings.append(f"{VAL_METRICS_FILE} absent : lancez make val-summary")
         return None
@@ -158,8 +266,8 @@ def _model_report(name: str, data: dict[str, Any], val: dict[str, Any] | None) -
     )
 
 
-def _similarity(reports_dir: Path, warnings: list[str]) -> SimilarityReport | None:
-    data = _read(reports_dir / SIMILARITY_FILE, warnings)
+def _similarity(path: Path, warnings: list[str]) -> SimilarityReport | None:
+    data = _read(path, warnings)
     if data is None:
         return None
     try:
@@ -188,23 +296,70 @@ def _display_order(models: list[ModelReport], recommended: str) -> list[ModelRep
     )
 
 
-def load_comparison(reports_dir: Path) -> Comparison:
-    """Everything the comparison tab shows, read from ``reports_dir`` only."""
-    if not reports_dir.is_dir():
-        return Comparison([], None, False, [])
+def load_comparison(source: Path | ServedReports) -> Comparison:
+    """Everything the comparison tab shows: a reports directory (v1) or a served generation."""
+    served = legacy_reports(source) if isinstance(source, Path) else source
+    if not served.root.is_dir():
+        return Comparison([], None, False, [], generation=served.generation)
     warnings: list[str] = []
-    val = _val_models(reports_dir, warnings)
+    val = _val_models(served.val_metrics, warnings)
     models = []
-    for path in sorted((reports_dir / METRICS_SUBDIR).glob("*.json")):
-        data = _read(path, warnings)
+    splits: list[str] = []
+    for name in MODEL_NAMES:  # annex files of the directory (*_test_v1, ...) are not models
+        data = _read(served.metrics_dir / f"{name}.json", warnings)
         if data is not None:
-            models.append(_model_report(path.stem, data, val))
+            models.append(_model_report(name, data, val))
+            if isinstance(data.get("split"), str):
+                splits.append(data["split"])
+    similarity = _similarity(served.similarity_report, warnings)
+    note = None
+    if similarity is None and served.generation != DEFAULT_GENERATION:
+        note = NO_SIMILARITY_NOTE.format(generation=served.generation)
     return Comparison(
         models=_display_order(models, RECOMMENDED_MODEL),
-        similarity=_similarity(reports_dir, warnings),
+        similarity=similarity,
         val_available=val is not None,
         warnings=warnings,
+        generation=served.generation,
+        split=splits[0] if splits else None,
+        similarity_note=note,
     )
+
+
+def split_label(split: str | None) -> str:
+    """Human label of a metrics ``split`` field (unknown values are shown as is)."""
+    return MISSING if split is None else SPLIT_LABELS.get(split, split)
+
+
+def _score(data: dict[str, Any] | None) -> Score | None:
+    micro = _get(data, "classification", "micro_f1")
+    if micro is None:
+        return None
+    return Score(
+        micro_f1=micro,
+        ci95=_ci95(_get(data, "robustness", "micro_f1_ci95")),
+        n_samples=_get(data, "n_samples"),
+    )
+
+
+def load_evolution(served: ServedReports, model: str) -> Evolution | None:
+    """v1 -> v2 and drift figures of ``model``; ``None`` for v1 or when nothing is available."""
+    if served.generation == DEFAULT_GENERATION:
+        return None
+    warnings: list[str] = []
+    metrics = served.metrics_dir
+    drift = _read(served.drift_report, warnings) if served.drift_report else None
+    evolution = Evolution(
+        model=model,
+        v1_on_v1_test=_score(_read(metrics / f"{model}{V1_TEST_SUFFIX}.json", warnings)),
+        v1_on_recent=_score(_read(metrics / f"{model}{V1_RECENT_SUFFIX}.json", warnings)),
+        v2_on_recent=_score(_read(metrics / f"{model}.json", warnings)),
+        recent_n_questions=_get(drift, "dataset", "n_questions"),
+        guard_max_drop_points=_get(drift, "guard", "proposed_max_drop_points"),
+        guard_observed_drop_points=_get(drift, "guard", "models", model, "observed_drop_points"),
+    )
+    figures = [v for k, v in vars(evolution).items() if k != "model"]
+    return evolution if any(v is not None for v in figures) else None
 
 
 def recommend(c: Comparison, recommended: str = RECOMMENDED_MODEL) -> Recommendation | None:

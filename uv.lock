@@ -2681,6 +2681,7 @@ serve = [
 
 [package.dev-dependencies]
 ui = [
+    { name = "pyyaml" },
     { name = "streamlit" },
 ]
 
@@ -2724,7 +2725,10 @@ requires-dist = [
 provides-extras = ["dl", "app", "serve", "dev", "extra"]
 
 [package.metadata.requires-dev]
-ui = [{ name = "streamlit" }]
+ui = [
+    { name = "pyyaml" },
+    { name = "streamlit" },
+]
 
 [[package]]
 name = "starlette"

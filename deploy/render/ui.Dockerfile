@@ -1,8 +1,9 @@
 # syntax=docker/dockerfile:1
 # Image du service Render « démo » (T26) : légère, sans torch, utilisateur non root, écoute sur
-# $PORT. Seuls streamlit et ses dépendances sont installés, aux versions de uv.lock (contraintes).
-# La démo parle à l'API via API_URL (render.yaml, aucune valeur par défaut ici) et lit
-# REPORTS_DIR (copié dans l'image). Contexte de build : la racine du dépôt.
+# $PORT. Seuls streamlit, pyyaml et leurs dépendances sont installés, aux versions de uv.lock (contraintes).
+# La démo parle à l'API via API_URL (render.yaml, aucune valeur par défaut ici) et lit les
+# rapports de la génération servie : STACKTAGGER_CONFIG (render.yaml, comme l'API) désigne la
+# config qui en donne les chemins ; sans elle, REPORTS_DIR (v1, copié dans l'image). Contexte de build : la racine du dépôt.
 
 ARG UV_VERSION=0.12.19
 ARG PYTHON_IMAGE=python:3.11-slim
@@ -49,8 +50,11 @@ COPY --from=builder /opt/venv /opt/venv
 WORKDIR /app
 COPY --chown=10001:10001 src/ ./src/
 COPY --chown=10001:10001 app/ ./app/
+COPY --chown=10001:10001 configs/config.yaml configs/config_v2.yaml ./configs/
 COPY --chown=10001:10001 reports/metrics/ ./reports/metrics/
-COPY --chown=10001:10001 reports/val_metrics.json reports/similarity.json ./reports/
+COPY --chown=10001:10001 reports/val_metrics.json reports/similarity.json reports/drift_recent.json ./reports/
+COPY --chown=10001:10001 reports/v2/metrics/ ./reports/v2/metrics/
+COPY --chown=10001:10001 reports/v2/val_metrics.json ./reports/v2/
 
 ENV PATH="/opt/venv/bin:${PATH}" \
     PYTHONPATH=/app/src \
