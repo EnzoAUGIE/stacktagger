@@ -62,7 +62,14 @@ def test_no_absolute_machine_path():
 def test_notebook_only_reads_the_drift_report_and_never_evaluates(notebook):
     source = _source(notebook)
     assert "paths.drift_report" in source  # the path comes from configs/config.yaml
-    for forbidden in ("read_csv", "load_raw", "stacktagger.models", "stacktagger.drift", ".predict"):
+    forbidden_names = (
+        "read_csv",
+        "load_raw",
+        "stacktagger.models",
+        "stacktagger.drift",
+        ".predict",
+    )
+    for forbidden in forbidden_names:
         assert forbidden not in source, forbidden
 
 
