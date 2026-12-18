@@ -170,9 +170,16 @@ def _key_test_metrics(metrics: dict[str, Any]) -> dict[str, float | None]:
     }
 
 
-def _rank(tag_model: TagModel, scores: np.ndarray, top_k: int) -> list[list[TagScore]]:
-    """The ``top_k`` best-scored labels of each row of ``scores`` (stable order on ties)."""
-    above = apply_thresholds(scores, tag_model.thresholds)
+def _rank(
+    tag_model: TagModel, scores: np.ndarray, top_k: int, threshold: float | None = None
+) -> list[list[TagScore]]:
+    """The ``top_k`` best-scored labels of each row of ``scores`` (stable order on ties).
+
+    ``above_threshold`` uses the per-tag calibrated thresholds, or ``threshold`` for every tag
+    when it is given.
+    """
+    thresholds = tag_model.thresholds if threshold is None else np.full(scores.shape[1], threshold)
+    above = apply_thresholds(scores, thresholds)
     order = np.argsort(-scores, axis=1, kind="stable")[:, :top_k]
     return [
         [
@@ -390,13 +397,18 @@ class TaggingService:
             )
         raise ModelNotLoadedError(f"Model {name!r} is not loaded: {self.unavailable.get(name)}")
 
-    def suggest(self, title: str, model: str | None, top_k: int) -> PredictResponse:
-        """Suggestion of ``model`` for ``title``: the ``top_k`` best-scored labels."""
+    def suggest(
+        self, title: str, model: str | None, top_k: int, threshold: float | None = None
+    ) -> PredictResponse:
+        """Suggestion of ``model`` for ``title``: the ``top_k`` best-scored labels.
+
+        ``threshold`` (global mode) replaces every per-tag threshold for ``above_threshold``.
+        """
         name = self._resolve(model)
         tag_model = self.models[name]
         start = time.perf_counter()
         scores = np.asarray(tag_model.predict_proba([title]))
-        tags = _rank(tag_model, scores, top_k)[0]
+        tags = _rank(tag_model, scores, top_k, threshold)[0]
         latency_ms = _elapsed_ms(start)
         logger.info(
             "prediction",
@@ -408,10 +420,22 @@ class TaggingService:
                 "title": title,
             },
         )
-        return PredictResponse(model=name, tags=tags, latency_ms=latency_ms)
+        return PredictResponse(
+            model=name,
+            tags=tags,
+            latency_ms=latency_ms,
+            threshold_mode="calibrated" if threshold is None else "global",
+            threshold_used=threshold,
+        )
 
     def suggest_batch(
-        self, titles: list[str], model: str | None, top_k: int, *, source: Literal["json", "file"]
+        self,
+        titles: list[str],
+        model: str | None,
+        top_k: int,
+        *,
+        source: Literal["json", "file"],
+        threshold: float | None = None,
     ) -> BatchPredictResponse:
         """Suggestion of ``model`` for each title of a Lot de titres.
 
@@ -434,6 +458,7 @@ class TaggingService:
                 tag_model,
                 np.asarray(tag_model.predict_proba(titles[first : first + step])),
                 top_k,
+                threshold,
             )
         ]
         latency_ms = _elapsed_ms(start)
@@ -455,12 +480,16 @@ class TaggingService:
                 for i, (title, tags) in enumerate(zip(titles, rankings, strict=True))
             ],
             latency_ms=latency_ms,
+            threshold_mode="calibrated" if threshold is None else "global",
+            threshold_used=threshold,
         )
 
-    def compare(self, title: str, top_k: int) -> CompareResponse:
+    def compare(self, title: str, top_k: int, threshold: float | None = None) -> CompareResponse:
         """Suggestions of every loaded model, in ``serving.yaml`` order."""
         loaded = [name for name in self.served if name in self.models]
-        return CompareResponse(predictions=[self.suggest(title, name, top_k) for name in loaded])
+        return CompareResponse(
+            predictions=[self.suggest(title, name, top_k, threshold) for name in loaded]
+        )
 
     def similar(self, title: str, k: int | None) -> SimilarResponse:
         """The ``k`` (``search.k`` by default) indexed questions closest to ``title``.

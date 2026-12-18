@@ -54,7 +54,7 @@ COPY --chown=10001:10001 configs/config.yaml configs/config_v2.yaml ./configs/
 COPY --chown=10001:10001 reports/metrics/ ./reports/metrics/
 COPY --chown=10001:10001 reports/val_metrics.json reports/similarity.json reports/drift_recent.json ./reports/
 COPY --chown=10001:10001 reports/v2/metrics/ ./reports/v2/metrics/
-COPY --chown=10001:10001 reports/v2/val_metrics.json ./reports/v2/
+COPY --chown=10001:10001 reports/v2/val_metrics.json reports/v2/threshold_curve.json ./reports/v2/
 
 ENV PATH="/opt/venv/bin:${PATH}" \
     PYTHONPATH=/app/src \

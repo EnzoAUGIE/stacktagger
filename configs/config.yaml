@@ -39,6 +39,11 @@ thresholds:
   grid_step: 0.01
   default: 0.5
 
+threshold_curve:                     # courbe micro-F1 / faux positifs hors vocabulaire vs seuil global, Val seulement (#42)
+  grid_start: 0.05
+  grid_stop: 0.95
+  grid_step: 0.05
+
 evaluation:
   split: test
   bootstrap:

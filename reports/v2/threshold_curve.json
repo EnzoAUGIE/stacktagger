@@ -1,0 +1,509 @@
+{
+  "schema_version": 1,
+  "split": "val",
+  "generation": "v2",
+  "generated_at": "2026-12-18T15:29:31Z",
+  "source": "models/<name> scored on the Val split, one global threshold for every tag",
+  "grid": {
+    "start": 0.05,
+    "stop": 0.95,
+    "n_thresholds": 19
+  },
+  "n_val": 1132,
+  "n_labelled": 879,
+  "n_out_of_space": 253,
+  "models": {
+    "naive": {
+      "calibrated": {
+        "micro_f1_labelled": 0.4889753566796368,
+        "micro_f1_mixed": 0.48613797549967763,
+        "out_of_space_rate": 0.03557312252964427
+      },
+      "points": [
+        {
+          "threshold": 0.05,
+          "micro_f1_labelled": 0.22975007527853056,
+          "micro_f1_mixed": 0.1868266405484819,
+          "out_of_space_rate": 1.0
+        },
+        {
+          "threshold": 0.1,
+          "micro_f1_labelled": 0.38671710802858345,
+          "micro_f1_mixed": 0.34835289663006436,
+          "out_of_space_rate": 1.0
+        },
+        {
+          "threshold": 0.15,
+          "micro_f1_labelled": 0.4889753566796368,
+          "micro_f1_mixed": 0.48613797549967763,
+          "out_of_space_rate": 0.03557312252964427
+        },
+        {
+          "threshold": 0.2,
+          "micro_f1_labelled": 0.4889753566796368,
+          "micro_f1_mixed": 0.48613797549967763,
+          "out_of_space_rate": 0.03557312252964427
+        },
+        {
+          "threshold": 0.25,
+          "micro_f1_labelled": 0.4889753566796368,
+          "micro_f1_mixed": 0.48613797549967763,
+          "out_of_space_rate": 0.03557312252964427
+        },
+        {
+          "threshold": 0.3,
+          "micro_f1_labelled": 0.4889753566796368,
+          "micro_f1_mixed": 0.48613797549967763,
+          "out_of_space_rate": 0.03557312252964427
+        },
+        {
+          "threshold": 0.35,
+          "micro_f1_labelled": 0.4889753566796368,
+          "micro_f1_mixed": 0.48613797549967763,
+          "out_of_space_rate": 0.03557312252964427
+        },
+        {
+          "threshold": 0.4,
+          "micro_f1_labelled": 0.4889753566796368,
+          "micro_f1_mixed": 0.48613797549967763,
+          "out_of_space_rate": 0.03557312252964427
+        },
+        {
+          "threshold": 0.45,
+          "micro_f1_labelled": 0.4889753566796368,
+          "micro_f1_mixed": 0.48613797549967763,
+          "out_of_space_rate": 0.03557312252964427
+        },
+        {
+          "threshold": 0.5,
+          "micro_f1_labelled": 0.4889753566796368,
+          "micro_f1_mixed": 0.48613797549967763,
+          "out_of_space_rate": 0.03557312252964427
+        },
+        {
+          "threshold": 0.55,
+          "micro_f1_labelled": 0.4889753566796368,
+          "micro_f1_mixed": 0.48613797549967763,
+          "out_of_space_rate": 0.03557312252964427
+        },
+        {
+          "threshold": 0.6,
+          "micro_f1_labelled": 0.4889753566796368,
+          "micro_f1_mixed": 0.48613797549967763,
+          "out_of_space_rate": 0.03557312252964427
+        },
+        {
+          "threshold": 0.65,
+          "micro_f1_labelled": 0.4889753566796368,
+          "micro_f1_mixed": 0.48613797549967763,
+          "out_of_space_rate": 0.03557312252964427
+        },
+        {
+          "threshold": 0.7,
+          "micro_f1_labelled": 0.4889753566796368,
+          "micro_f1_mixed": 0.48613797549967763,
+          "out_of_space_rate": 0.03557312252964427
+        },
+        {
+          "threshold": 0.75,
+          "micro_f1_labelled": 0.4889753566796368,
+          "micro_f1_mixed": 0.48613797549967763,
+          "out_of_space_rate": 0.03557312252964427
+        },
+        {
+          "threshold": 0.8,
+          "micro_f1_labelled": 0.4889753566796368,
+          "micro_f1_mixed": 0.48613797549967763,
+          "out_of_space_rate": 0.03557312252964427
+        },
+        {
+          "threshold": 0.85,
+          "micro_f1_labelled": 0.4889753566796368,
+          "micro_f1_mixed": 0.48613797549967763,
+          "out_of_space_rate": 0.03557312252964427
+        },
+        {
+          "threshold": 0.9,
+          "micro_f1_labelled": 0.4889753566796368,
+          "micro_f1_mixed": 0.48613797549967763,
+          "out_of_space_rate": 0.03557312252964427
+        },
+        {
+          "threshold": 0.95,
+          "micro_f1_labelled": 0.4889753566796368,
+          "micro_f1_mixed": 0.48613797549967763,
+          "out_of_space_rate": 0.03557312252964427
+        }
+      ]
+    },
+    "tfidf_linear": {
+      "calibrated": {
+        "micro_f1_labelled": 0.6179028132992327,
+        "micro_f1_mixed": 0.6009950248756218,
+        "out_of_space_rate": 0.2015810276679842
+      },
+      "points": [
+        {
+          "threshold": 0.05,
+          "micro_f1_labelled": 0.39275063087864187,
+          "micro_f1_mixed": 0.3308212560386473,
+          "out_of_space_rate": 0.9762845849802372
+        },
+        {
+          "threshold": 0.1,
+          "micro_f1_labelled": 0.5197621545995104,
+          "micro_f1_mixed": 0.46365054602184086,
+          "out_of_space_rate": 0.7984189723320159
+        },
+        {
+          "threshold": 0.15,
+          "micro_f1_labelled": 0.5721455457967378,
+          "micro_f1_mixed": 0.5335413416536662,
+          "out_of_space_rate": 0.541501976284585
+        },
+        {
+          "threshold": 0.2,
+          "micro_f1_labelled": 0.5942164179104478,
+          "micro_f1_mixed": 0.5667259786476868,
+          "out_of_space_rate": 0.36363636363636365
+        },
+        {
+          "threshold": 0.25,
+          "micro_f1_labelled": 0.6007102993404363,
+          "micro_f1_mixed": 0.5798237022526934,
+          "out_of_space_rate": 0.25691699604743085
+        },
+        {
+          "threshold": 0.3,
+          "micro_f1_labelled": 0.5969989281886388,
+          "micro_f1_mixed": 0.5802083333333333,
+          "out_of_space_rate": 0.1976284584980237
+        },
+        {
+          "threshold": 0.35,
+          "micro_f1_labelled": 0.5972144846796658,
+          "micro_f1_mixed": 0.5819761129207384,
+          "out_of_space_rate": 0.16996047430830039
+        },
+        {
+          "threshold": 0.4,
+          "micro_f1_labelled": 0.5855338691159586,
+          "micro_f1_mixed": 0.5717488789237668,
+          "out_of_space_rate": 0.15019762845849802
+        },
+        {
+          "threshold": 0.45,
+          "micro_f1_labelled": 0.5751325869180908,
+          "micro_f1_mixed": 0.5657971014492753,
+          "out_of_space_rate": 0.10276679841897234
+        },
+        {
+          "threshold": 0.5,
+          "micro_f1_labelled": 0.5659241420830825,
+          "micro_f1_mixed": 0.5578635014836796,
+          "out_of_space_rate": 0.08695652173913043
+        },
+        {
+          "threshold": 0.55,
+          "micro_f1_labelled": 0.5558282208588957,
+          "micro_f1_mixed": 0.5497572815533981,
+          "out_of_space_rate": 0.06719367588932806
+        },
+        {
+          "threshold": 0.6,
+          "micro_f1_labelled": 0.5455680399500624,
+          "micro_f1_mixed": 0.5398394070413836,
+          "out_of_space_rate": 0.06324110671936758
+        },
+        {
+          "threshold": 0.65,
+          "micro_f1_labelled": 0.5321451304901337,
+          "micro_f1_mixed": 0.5271122320302648,
+          "out_of_space_rate": 0.05533596837944664
+        },
+        {
+          "threshold": 0.7,
+          "micro_f1_labelled": 0.5032765399737876,
+          "micro_f1_mixed": 0.49934980494148246,
+          "out_of_space_rate": 0.043478260869565216
+        },
+        {
+          "threshold": 0.75,
+          "micro_f1_labelled": 0.48326639892904955,
+          "micro_f1_mixed": 0.48133333333333334,
+          "out_of_space_rate": 0.023715415019762844
+        },
+        {
+          "threshold": 0.8,
+          "micro_f1_labelled": 0.461118690313779,
+          "micro_f1_mixed": 0.4598639455782313,
+          "out_of_space_rate": 0.015810276679841896
+        },
+        {
+          "threshold": 0.85,
+          "micro_f1_labelled": 0.41496118560338746,
+          "micro_f1_mixed": 0.41379310344827586,
+          "out_of_space_rate": 0.015810276679841896
+        },
+        {
+          "threshold": 0.9,
+          "micro_f1_labelled": 0.3576158940397351,
+          "micro_f1_mixed": 0.3568281938325991,
+          "out_of_space_rate": 0.011857707509881422
+        },
+        {
+          "threshold": 0.95,
+          "micro_f1_labelled": 0.28328173374613,
+          "micro_f1_mixed": 0.2828438948995363,
+          "out_of_space_rate": 0.007905138339920948
+        }
+      ]
+    },
+    "minilm_linear": {
+      "calibrated": {
+        "micro_f1_labelled": 0.6245454545454545,
+        "micro_f1_mixed": 0.603956043956044,
+        "out_of_space_rate": 0.2608695652173913
+      },
+      "points": [
+        {
+          "threshold": 0.05,
+          "micro_f1_labelled": 0.10790056608417425,
+          "micro_f1_mixed": 0.08523544736944434,
+          "out_of_space_rate": 1.0
+        },
+        {
+          "threshold": 0.1,
+          "micro_f1_labelled": 0.14770948199577974,
+          "micro_f1_mixed": 0.11791555724610119,
+          "out_of_space_rate": 1.0
+        },
+        {
+          "threshold": 0.15,
+          "micro_f1_labelled": 0.18937025457793658,
+          "micro_f1_mixed": 0.15260581629714945,
+          "out_of_space_rate": 1.0
+        },
+        {
+          "threshold": 0.2,
+          "micro_f1_labelled": 0.23463056965595036,
+          "micro_f1_mixed": 0.19056344480073292,
+          "out_of_space_rate": 1.0
+        },
+        {
+          "threshold": 0.25,
+          "micro_f1_labelled": 0.27764127764127766,
+          "micro_f1_mixed": 0.2296488653042791,
+          "out_of_space_rate": 1.0
+        },
+        {
+          "threshold": 0.3,
+          "micro_f1_labelled": 0.31886396643537196,
+          "micro_f1_mixed": 0.2678232583355923,
+          "out_of_space_rate": 0.9960474308300395
+        },
+        {
+          "threshold": 0.35,
+          "micro_f1_labelled": 0.35861038475905865,
+          "micro_f1_mixed": 0.30607364897178385,
+          "out_of_space_rate": 0.9802371541501976
+        },
+        {
+          "threshold": 0.4,
+          "micro_f1_labelled": 0.3956419568468276,
+          "micro_f1_mixed": 0.3434718100890208,
+          "out_of_space_rate": 0.9367588932806324
+        },
+        {
+          "threshold": 0.45,
+          "micro_f1_labelled": 0.43042850264805005,
+          "micro_f1_mixed": 0.3817250213492741,
+          "out_of_space_rate": 0.8893280632411067
+        },
+        {
+          "threshold": 0.5,
+          "micro_f1_labelled": 0.46632404652420884,
+          "micro_f1_mixed": 0.41824357108199905,
+          "out_of_space_rate": 0.83399209486166
+        },
+        {
+          "threshold": 0.55,
+          "micro_f1_labelled": 0.5054151624548736,
+          "micro_f1_mixed": 0.4610318331503842,
+          "out_of_space_rate": 0.7193675889328063
+        },
+        {
+          "threshold": 0.6,
+          "micro_f1_labelled": 0.5287279973430754,
+          "micro_f1_mixed": 0.4890937019969278,
+          "out_of_space_rate": 0.6205533596837944
+        },
+        {
+          "threshold": 0.65,
+          "micro_f1_labelled": 0.5528040786598689,
+          "micro_f1_mixed": 0.518796992481203,
+          "out_of_space_rate": 0.49407114624505927
+        },
+        {
+          "threshold": 0.7,
+          "micro_f1_labelled": 0.5747126436781609,
+          "micro_f1_mixed": 0.5457282649604818,
+          "out_of_space_rate": 0.41106719367588934
+        },
+        {
+          "threshold": 0.75,
+          "micro_f1_labelled": 0.587382779198636,
+          "micro_f1_mixed": 0.5656814449917899,
+          "out_of_space_rate": 0.2964426877470356
+        },
+        {
+          "threshold": 0.8,
+          "micro_f1_labelled": 0.5855477855477855,
+          "micro_f1_mixed": 0.5685830692621096,
+          "out_of_space_rate": 0.2134387351778656
+        },
+        {
+          "threshold": 0.85,
+          "micro_f1_labelled": 0.5832482124616956,
+          "micro_f1_mixed": 0.5712856428214107,
+          "out_of_space_rate": 0.14624505928853754
+        },
+        {
+          "threshold": 0.9,
+          "micro_f1_labelled": 0.5507745266781411,
+          "micro_f1_mixed": 0.54421768707483,
+          "out_of_space_rate": 0.07509881422924901
+        },
+        {
+          "threshold": 0.95,
+          "micro_f1_labelled": 0.4232876712328767,
+          "micro_f1_mixed": 0.4209809264305177,
+          "out_of_space_rate": 0.03162055335968379
+        }
+      ]
+    },
+    "distilbert": {
+      "calibrated": {
+        "micro_f1_labelled": 0.6465608465608466,
+        "micro_f1_mixed": 0.6289243437982501,
+        "out_of_space_rate": 0.19367588932806323
+      },
+      "points": [
+        {
+          "threshold": 0.05,
+          "micro_f1_labelled": 0.5478622777147181,
+          "micro_f1_mixed": 0.5100387460373371,
+          "out_of_space_rate": 0.49407114624505927
+        },
+        {
+          "threshold": 0.1,
+          "micro_f1_labelled": 0.5801393728222997,
+          "micro_f1_mixed": 0.5483738163853438,
+          "out_of_space_rate": 0.39920948616600793
+        },
+        {
+          "threshold": 0.15,
+          "micro_f1_labelled": 0.5982431807674526,
+          "micro_f1_mixed": 0.5697930427124615,
+          "out_of_space_rate": 0.36363636363636365
+        },
+        {
+          "threshold": 0.2,
+          "micro_f1_labelled": 0.6076439283986453,
+          "micro_f1_mixed": 0.5817508105604446,
+          "out_of_space_rate": 0.308300395256917
+        },
+        {
+          "threshold": 0.25,
+          "micro_f1_labelled": 0.6081754735792622,
+          "micro_f1_mixed": 0.5840114887505984,
+          "out_of_space_rate": 0.2924901185770751
+        },
+        {
+          "threshold": 0.3,
+          "micro_f1_labelled": 0.6085192697768763,
+          "micro_f1_mixed": 0.58679706601467,
+          "out_of_space_rate": 0.25691699604743085
+        },
+        {
+          "threshold": 0.35,
+          "micro_f1_labelled": 0.6118012422360248,
+          "micro_f1_mixed": 0.591,
+          "out_of_space_rate": 0.2450592885375494
+        },
+        {
+          "threshold": 0.4,
+          "micro_f1_labelled": 0.6124803356056634,
+          "micro_f1_mixed": 0.5934959349593496,
+          "out_of_space_rate": 0.22134387351778656
+        },
+        {
+          "threshold": 0.45,
+          "micro_f1_labelled": 0.6078116639914393,
+          "micro_f1_mixed": 0.5898234683281413,
+          "out_of_space_rate": 0.20948616600790515
+        },
+        {
+          "threshold": 0.5,
+          "micro_f1_labelled": 0.6082698585418934,
+          "micro_f1_mixed": 0.5909090909090909,
+          "out_of_space_rate": 0.1976284584980237
+        },
+        {
+          "threshold": 0.55,
+          "micro_f1_labelled": 0.6037735849056604,
+          "micro_f1_mixed": 0.5881081081081081,
+          "out_of_space_rate": 0.1857707509881423
+        },
+        {
+          "threshold": 0.6,
+          "micro_f1_labelled": 0.599213041034289,
+          "micro_f1_mixed": 0.5841095890410959,
+          "out_of_space_rate": 0.17786561264822134
+        },
+        {
+          "threshold": 0.65,
+          "micro_f1_labelled": 0.5972696245733788,
+          "micro_f1_mixed": 0.5830094392004442,
+          "out_of_space_rate": 0.16600790513833993
+        },
+        {
+          "threshold": 0.7,
+          "micro_f1_labelled": 0.5940023068050749,
+          "micro_f1_mixed": 0.5802816901408451,
+          "out_of_space_rate": 0.15810276679841898
+        },
+        {
+          "threshold": 0.75,
+          "micro_f1_labelled": 0.5791642142436727,
+          "micro_f1_mixed": 0.5664939550949913,
+          "out_of_space_rate": 0.15019762845849802
+        },
+        {
+          "threshold": 0.8,
+          "micro_f1_labelled": 0.5734767025089605,
+          "micro_f1_mixed": 0.5633802816901409,
+          "out_of_space_rate": 0.11857707509881422
+        },
+        {
+          "threshold": 0.85,
+          "micro_f1_labelled": 0.5644471594379963,
+          "micro_f1_mixed": 0.555622369212267,
+          "out_of_space_rate": 0.10276679841897234
+        },
+        {
+          "threshold": 0.9,
+          "micro_f1_labelled": 0.5347661188369153,
+          "micro_f1_mixed": 0.5271028037383177,
+          "out_of_space_rate": 0.09090909090909091
+        },
+        {
+          "threshold": 0.95,
+          "micro_f1_labelled": 0.47808764940239046,
+          "micro_f1_mixed": 0.4721311475409836,
+          "out_of_space_rate": 0.07509881422924901
+        }
+      ]
+    }
+  }
+}

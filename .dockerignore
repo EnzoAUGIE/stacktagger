@@ -16,5 +16,6 @@
 !reports/similarity.json
 !reports/drift_recent.json
 !reports/v2/val_metrics.json
+!reports/v2/threshold_curve.json
 **/__pycache__
 **/*.py[cod]

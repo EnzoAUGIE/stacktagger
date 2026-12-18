@@ -90,6 +90,7 @@ class ServedReports:
     val_metrics: Path
     similarity_report: Path
     drift_report: Path | None = None
+    threshold_curve: Path | None = None  # Val curve vs global threshold (#42), v2 only
     v1_metrics_dir: Path | None = None  # metrics of the inherited (v1) config
     max_drop_points: float | None = (
         None  # X of the served generation (drift.max_micro_f1_drop_points)
@@ -223,6 +224,7 @@ def served_reports_from_config(config_path: Path) -> ServedReports:
         val_metrics=val_metrics,
         similarity_report=similarity,
         drift_report=root / drift_report if drift_report else None,
+        threshold_curve=root / paths["threshold_curve"] if paths.get("threshold_curve") else None,
         v1_metrics_dir=root / v1_metrics if v1_metrics else None,
         max_drop_points=drift.get("max_micro_f1_drop_points"),
     )
@@ -433,6 +435,50 @@ def load_out_of_space(served: ServedReports) -> list[OutOfSpace]:
         if row.v1 is not None or row.v2 is not None:
             rows.append(row)
     return rows
+
+
+THRESHOLD_CURVE_SCHEMA_VERSION = 1
+CURVE_COLUMNS = [
+    "Modèle",
+    "Seuil global",
+    "micro-F1 Val (étiquetées)",
+    "Faux positifs hors vocabulaire",
+]
+
+
+@dataclass(frozen=True)
+class ThresholdCurve:
+    """Val micro-F1 and out-of-space false-positive rate per global threshold (one row each)."""
+
+    points: pd.DataFrame  # columns CURVE_COLUMNS
+    n_labelled: int
+    n_out_of_space: int
+
+
+def load_threshold_curve(served: ServedReports) -> ThresholdCurve | None:
+    """The curve written by ``make threshold-curve-v2``; ``None`` if absent or unreadable."""
+    if served.threshold_curve is None:
+        return None
+    data = _read(served.threshold_curve, [])
+    if data is None or data.get("schema_version") != THRESHOLD_CURVE_SCHEMA_VERSION:
+        return None
+    try:
+        rows = [
+            {
+                CURVE_COLUMNS[0]: str(name),
+                CURVE_COLUMNS[1]: float(p["threshold"]),
+                CURVE_COLUMNS[2]: float(p["micro_f1_labelled"]),
+                CURVE_COLUMNS[3]: float(p["out_of_space_rate"]),
+            }
+            for name, curve in data["models"].items()
+            for p in curve["points"]
+        ]
+        n_labelled, n_out = int(data["n_labelled"]), int(data["n_out_of_space"])
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return None
+    if not rows:
+        return None
+    return ThresholdCurve(pd.DataFrame(rows), n_labelled, n_out)
 
 
 def recommend(c: Comparison, recommended: str = RECOMMENDED_MODEL) -> Recommendation | None:

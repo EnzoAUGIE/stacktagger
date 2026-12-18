@@ -120,7 +120,8 @@ def test_predict_returns_the_suggestion_schema(client):
     response = client.post("/predict", json={"title": TITLE, "model": "tfidf_linear", "top_k": 3})
     assert response.status_code == 200
     body = response.json()
-    assert set(body) == {"model", "tags", "latency_ms"}
+    assert set(body) == {"model", "tags", "latency_ms", "threshold_mode", "threshold_used"}
+    assert body["threshold_mode"] == "calibrated" and body["threshold_used"] is None
     assert body["model"] == "tfidf_linear"
     assert [t["tag"] for t in body["tags"]] == ["c#", "python", "jquery"]
     assert [t["above_threshold"] for t in body["tags"]] == [True, True, False]

@@ -183,12 +183,14 @@ def create_app(
     @app.post("/predict", response_model=PredictResponse)
     def predict(body: PredictRequest, request: Request) -> PredictResponse:
         """Suggestion of one model (the default model when ``model`` is omitted)."""
-        return _service(request).suggest(body.title, body.model, body.top_k)
+        return _service(request).suggest(body.title, body.model, body.top_k, body.threshold)
 
     @app.post("/predict/batch", response_model=BatchPredictResponse)
     def predict_batch(body: BatchPredictRequest, request: Request) -> BatchPredictResponse:
         """Suggestion of one model for each title of a JSON batch (one model call)."""
-        return _service(request).suggest_batch(body.titles, body.model, body.top_k, source="json")
+        return _service(request).suggest_batch(
+            body.titles, body.model, body.top_k, source="json", threshold=body.threshold
+        )
 
     @app.post("/predict/file", response_model=BatchPredictResponse)
     async def predict_file(
@@ -196,19 +198,25 @@ def create_app(
         file: Annotated[UploadFile, File(description=".csv (column `title`) or .txt file")],
         model: Annotated[str, Form()] = "",
         top_k: Annotated[int, Form(ge=1, le=MAX_RESULTS)] = DEFAULT_TOP_K,
+        threshold: Annotated[float | None, Form(gt=0.0, lt=1.0)] = None,
     ) -> BatchPredictResponse:
         """Suggestion for each title of an uploaded CSV or TXT file (limits in serving.yaml)."""
         service = _service(request)
         content = await file.read(service.limits.max_bytes + 1)  # bounded read
         titles = parse_titles_file(file.filename, file.content_type, content, service.limits)
         return await run_in_threadpool(
-            service.suggest_batch, titles, model or None, top_k, source="file"
+            service.suggest_batch,
+            titles,
+            model or None,
+            top_k,
+            source="file",
+            threshold=threshold,
         )
 
     @app.post("/predict/compare", response_model=CompareResponse)
     def compare(body: CompareRequest, request: Request) -> CompareResponse:
         """Suggestions of every loaded model."""
-        return _service(request).compare(body.title, body.top_k)
+        return _service(request).compare(body.title, body.top_k, body.threshold)
 
     @app.post("/similar", response_model=SimilarResponse)
     def similar(body: SimilarRequest, request: Request) -> SimilarResponse:
