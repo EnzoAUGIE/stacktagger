@@ -1,0 +1,8 @@
+{
+ "model": "minilm_linear",
+ "split": "test_recent",
+ "classification": {
+  "micro_f1": 0.74,
+  "macro_f1": 0.1
+ }
+}

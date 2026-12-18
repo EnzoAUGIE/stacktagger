@@ -1,0 +1,20 @@
+{
+ "models": {
+  "minilm_linear": {
+   "recent": {
+    "micro_f1": 0.71
+   },
+   "reference_v1_test": {
+    "micro_f1": 0.1
+   },
+   "delta": {
+    "drop_points": 0.1
+   }
+  },
+  "naive": {
+   "recent": {
+    "micro_f1": 0.2
+   }
+  }
+ }
+}
