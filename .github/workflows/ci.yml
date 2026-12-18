@@ -31,7 +31,7 @@ jobs:
       # Pas d'extra dl : la CI teste avec des modèles factices. L'extra app (streamlit)
       # sert aux tests AppTest de la démo (T11), l'extra serve à l'encodeur ONNX (T26).
       - run: uv sync --locked --no-build --extra dev --extra app --extra serve
-      - run: uv run --no-sync pytest -q --cov=stacktagger --cov-report=term-missing --cov-report=xml
+      - run: uv run --no-sync pytest -q --cov=stacktagger --cov-report=term-missing --cov-report=xml --cov-fail-under=95
 
   regression:
     runs-on: ubuntu-latest

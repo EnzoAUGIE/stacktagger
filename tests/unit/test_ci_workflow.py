@@ -5,6 +5,7 @@ Seam: ``.github/workflows/ci.yml`` parsed as YAML.
 
 from __future__ import annotations
 
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -110,3 +111,23 @@ def test_every_uv_sync_refuses_to_build_from_source(job):
     commands = _sync_commands(job)
     assert commands
     assert all("--locked" in c and "--no-build" in c for c in commands)
+
+
+# --- couverture et garde-fou de dérive (T29) ---------------------------------------------------
+
+
+def test_test_job_fails_under_95_percent_coverage():
+    steps = yaml.safe_load(CI_WORKFLOW.read_text(encoding="utf-8"))["jobs"]["test"]["steps"]
+    runs = [s["run"] for s in steps if s.get("run", "").startswith("uv run --no-sync pytest")]
+    assert runs == [
+        "uv run --no-sync pytest -q --cov=stacktagger --cov-report=term-missing"
+        " --cov-report=xml --cov-fail-under=95"
+    ]
+    pyproject = tomllib.loads((CI_WORKFLOW.parents[2] / "pyproject.toml").read_text("utf-8"))
+    assert pyproject["tool"]["coverage"]["report"]["fail_under"] == 95
+
+
+def test_ci_does_not_run_the_drift_guard():
+    text = CI_WORKFLOW.read_text(encoding="utf-8")
+    assert "drift_guard" not in text
+    assert "drift_recent" not in text
