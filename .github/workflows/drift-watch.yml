@@ -1,0 +1,30 @@
+name: drift-watch
+
+# Surveillance de la dérive du modèle servi (option b) : planifiée et manuelle seulement,
+# jamais déclenchée par un push ou une pull request, donc non bloquante pour les PR.
+# Rouge tant que la baisse de micro-F1 lue dans les rapports dépasse X (configs/config.yaml).
+on:
+  schedule:
+    - cron: "43 3 * * *"  # chaque nuit, 03:43 UTC (après smoke-prod)
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: drift-watch
+  cancel-in-progress: false
+
+jobs:
+  drift:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2 (pas de tag majeur flottant depuis v8)
+        with:
+          enable-cache: true
+          python-version: "3.11"
+      - run: uv sync --locked --no-build  # dépendances de base : ni dl, ni torch
+      - name: Garde-fou de dérive (lecture des rapports, aucune réévaluation)
+        run: uv run --no-sync python -m stacktagger.drift_guard
