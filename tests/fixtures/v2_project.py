@@ -20,15 +20,20 @@ N_NEGATIVES = 30
 
 
 def recent_csv_text(
-    labels: list[str], n_labelled: int, n_negatives: int, negative_keyword: str | None = None
+    labels: list[str],
+    n_labelled: int,
+    n_negatives: int,
+    negative_keyword: str | None = None,
+    n_used_labels: int | None = None,
 ) -> str:
     """Semicolon CSV: ``n_labelled`` questions with 1 or 2 label tags, then ``n_negatives``.
 
     Labelled question ``i`` carries ``labels[i % k]`` and, every third one, ``labels[(i+1) % k]``;
-    each label therefore has many positives. Negatives only carry tags outside ``labels``; with
+    each used label therefore has many positives. Negatives only carry tags outside ``labels``; with
     ``negative_keyword`` the title of every even Negative contains that word (so that a keyword
     model predicts a label on it).
     """
+    labels = labels[:n_used_labels]  # labels beyond that have no recent question
     k = len(labels)
     rows = ["question;tag1;tag2;tag3;tag4;tag5"]
     for i in range(n_labelled):
@@ -46,6 +51,7 @@ def build_v2_project(
     n_labelled: int = N_LABELLED,
     n_negatives: int = N_NEGATIVES,
     negative_keyword: str | None = None,
+    n_used_labels: int | None = None,
 ) -> Config:
     """Return the v2 config of ``tmp_project`` after building v1 data and the recent CSV."""
     root = tmp_project.root
@@ -56,6 +62,8 @@ def build_v2_project(
     csv.parent.mkdir(parents=True, exist_ok=True)
     csv.write_bytes(
         b"\xef\xbb\xbf"
-        + recent_csv_text(labels, n_labelled, n_negatives, negative_keyword).encode("utf-8")
+        + recent_csv_text(labels, n_labelled, n_negatives, negative_keyword, n_used_labels).encode(
+            "utf-8"
+        )
     )
     return load_config(root / "configs" / "config_v2.yaml")

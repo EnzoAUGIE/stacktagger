@@ -1,7 +1,7 @@
 .DEFAULT_GOAL := help
 .PHONY: help setup setup-extra data train-baseline train-bert train-bert-resume index evaluate report val-summary experiments-summary error-analysis all mlflow serve app \
 	test test-slow cov lint format docker docker-down docker-logs export-onnx onnx-parity measure-render \
-	drift drift-report data-v2 train-baseline-v2 train-bert-v2 train-bert-v2-resume val-summary-v2 index-v2
+	drift drift-report data-v2 train-baseline-v2 train-bert-v2 train-bert-v2-resume val-summary-v2 index-v2 evaluate-v2
 
 help: ## Liste les cibles disponibles
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-16s %s\n", $$1, $$2}'
@@ -71,6 +71,9 @@ val-summary-v2: ## Recopie les métriques de Val v2 de models/v2/*/train_meta.js
 index-v2: ## COPIE l'index de similarité v1 vers models/v2/ (même encodeur ; ne jamais lancer make index en v2) (T28)
 	mkdir -p models/v2/similarity_index
 	cp -R models/similarity_index/. models/v2/similarity_index/
+
+evaluate-v2: ## OUVERTURE UNIQUE du test récent v2 : 12 JSON dans reports/v2/metrics/ (T28, à la toute fin)
+	STACKTAGGER_CONFIG=configs/config_v2.yaml uv run python -m stacktagger.evaluate_v2
 
 mlflow: ## Interface MLflow sur :5000
 	uv run mlflow ui --backend-store-uri "$$(uv run python -m stacktagger.tracking)" --port 5000
