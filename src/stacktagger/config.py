@@ -47,6 +47,7 @@ class Paths(_Section):
     drift_report: Path | None = None
     drift_report_md: Path | None = None
     eda_findings: Path | None = None
+    config_v2: Path | None = None
 
 
 class LabelsConfig(_Section):

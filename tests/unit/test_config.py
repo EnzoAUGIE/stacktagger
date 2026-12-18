@@ -166,13 +166,14 @@ def test_recent_dataset_paths_are_resolved_under_the_root(tmp_path):
     assert cfg.paths.drift_report == tmp_path / "reports/drift_recent.json"
     assert cfg.paths.drift_report_md == tmp_path / "reports/drift_recent.md"
     assert cfg.paths.eda_findings == tmp_path / "docs/EDA_FINDINGS.md"
+    assert cfg.paths.config_v2 == tmp_path / "configs/config_v2.yaml"
 
 
 def test_real_config_declares_the_drift_section():
     drift = load_config(REAL_CONFIG).drift
     assert drift is not None
     assert drift.n_emerging_tags == 20
-    assert drift.max_micro_f1_drop_points is None
+    assert drift.max_micro_f1_drop_points == 4
     assert drift.guarded_generation == "v1"
 
 
@@ -204,7 +205,7 @@ def test_positive_drift_threshold_is_accepted(tmp_path):
 def test_config_without_drift_section_stays_valid(tmp_path):
     raw = yaml.safe_load(REAL_CONFIG.read_text())
     del raw["drift"]
-    for key in ("recent_csv", "drift_report", "drift_report_md", "eda_findings"):
+    for key in ("recent_csv", "drift_report", "drift_report_md", "eda_findings", "config_v2"):
         del raw["paths"][key]
     target = tmp_path / "configs" / "config.yaml"
     target.parent.mkdir(parents=True)
@@ -212,3 +213,4 @@ def test_config_without_drift_section_stays_valid(tmp_path):
     cfg = load_config(target)
     assert cfg.drift is None
     assert cfg.paths.recent_csv is None
+    assert cfg.paths.config_v2 is None

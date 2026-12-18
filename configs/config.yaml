@@ -23,6 +23,7 @@ paths:
   drift_report: reports/drift_recent.json                      # dérive v1 sur le jeu récent (ouverture unique)
   drift_report_md: reports/drift_recent.md                     # rendu de drift_report (make drift-report)
   eda_findings: docs/EDA_FINDINGS.md                           # bloc « recent-dataset » généré
+  config_v2: configs/config_v2.yaml                            # config de la génération v2 (lue par le garde-fou de dérive)
 
 labels:
   top_k: 30
@@ -50,7 +51,7 @@ evaluation:
 
 drift:
   n_emerging_tags: 20                # tags émergents listés (hors Top-30 v1, absents du jeu historique)
-  max_micro_f1_drop_points: null     # X, en points de micro-F1 ; fixé en T29.0 après validation d'Enzo
+  max_micro_f1_drop_points: 4        # X, en points de micro-F1 (validé par Enzo, T29.0)
   guarded_generation: v1             # v1 | v2 : génération servie, gardée par le test de dérive (ADR 0007)
 
 regression:
