@@ -53,6 +53,7 @@ COPY --chown=10001:10001 configs/ ./configs/
 COPY --chown=10001:10001 deploy/render/serving.yaml ./configs/serving.yaml
 # Métriques lues par GET /models.
 COPY --chown=10001:10001 reports/metrics/ ./reports/metrics/
+COPY --chown=10001:10001 reports/v2/metrics/ ./reports/v2/metrics/
 
 # Pas de HF_HUB_OFFLINE (téléchargement au démarrage) ni de révision par défaut (render.yaml).
 # STACKTAGGER_MODELS_REPO="" saute le téléchargement (modèles montés dans /app/models).

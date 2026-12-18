@@ -17,9 +17,12 @@ services:
         - configs/**
         - deploy/render/**
         - reports/metrics/**
+        - reports/v2/metrics/**
         - pyproject.toml
         - uv.lock
     envVars:
+      - key: STACKTAGGER_CONFIG
+        value: /app/configs/config_v2.yaml
       - key: STACKTAGGER_MODELS_REPO
         value: EnzoAUGIE/stacktagger-models
       # tfidf_linear n'est pas servi (mémoire du plan Free, ADR 0006). "1" le réactive.
@@ -29,7 +32,7 @@ services:
       # « publish_models_hf.py --onnx --push » : celle-ci n'a pas l'encodeur ONNX, le
       # déploiement échouera (démarrage refusé).
       - key: STACKTAGGER_MODELS_REVISION
-        value: c87db6843370fe1bf95efacd31d0d025088bb3a4
+        value: "9d1c159aeb544c7d35369965f8d6006091884f82"
   - type: web
     name: stacktagger-ui
     runtime: docker
