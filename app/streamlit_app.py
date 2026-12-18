@@ -9,7 +9,6 @@ Run with ``make app``.
 from __future__ import annotations
 
 import logging
-from pathlib import Path
 
 import altair as alt
 import pandas as pd
@@ -354,13 +353,86 @@ def _recommendation_text(comparison: app_reports.Comparison, recommended: str) -
     return "\n\n".join(lines)
 
 
-def render_comparison_tab(reports_dir: Path, recommended: str) -> None:
-    comparison = app_reports.load_comparison(reports_dir)
+def _score_text(score: app_reports.Score | None) -> str:
+    if score is None:
+        return app_reports.MISSING
+    text = f"{score.micro_f1:.3f}"
+    if score.ci95 is not None:
+        text += f" [{score.ci95[0]:.3f}, {score.ci95[1]:.3f}]"
+    return text
+
+
+def _rate_text(rate: app_reports.Rate | None) -> str:
+    if rate is None:
+        return app_reports.MISSING
+    text = f"{rate.rate:.3f}"
+    if rate.ci95 is not None:
+        text += f" [{rate.ci95[0]:.3f}, {rate.ci95[1]:.3f}]"
+    return text
+
+
+def _render_evolution(evolution: app_reports.Evolution | None, generation: str) -> None:
+    st.subheader(f"Évolution v1 → {generation} et dérive")
+    if evolution is None:
+        st.caption("Rapports de dérive et de comparaison v1 indisponibles : rien à afficher.")
+        return
+    st.markdown(
+        f"micro-F1 de **{evolution.model}** (IC95) :\n\n"
+        f"- v1 sur test v1 : {_score_text(evolution.v1_on_v1_test)}\n"
+        f"- {generation} sur test v1 : {_score_text(evolution.v2_on_v1_test)} "
+        "(informatif, test déjà consulté)\n"
+        f"- v1 sur test récent : {_score_text(evolution.v1_on_recent)}\n"
+        f"- {generation} sur test récent : {_score_text(evolution.v2_on_recent)}"
+    )
+    if evolution.served_max_drop_points is not None and evolution.served_drop_points is not None:
+        within = evolution.served_drop_points <= evolution.served_max_drop_points
+        st.markdown(
+            f"**Garde-fou {generation} (génération servie)** : seuil X = "
+            f"{evolution.served_max_drop_points:g} points, baisse observée "
+            f"{evolution.served_drop_points:.2f} points (test v1 − test récent), "
+            + ("dans la tolérance." if within else "au-delà de la tolérance.")
+        )
+    if evolution.v1_observed_drop_points is not None and evolution.v1_max_drop_points is not None:
+        st.markdown(
+            f"Garde-fou v1 (pour mémoire) : seuil X = {evolution.v1_max_drop_points:g} points, "
+            f"baisse observée {evolution.v1_observed_drop_points:.1f} points."
+        )
+    if evolution.recent_n_questions is not None:
+        st.caption(f"Jeu récent : {evolution.recent_n_questions} questions.")
+
+
+def _render_out_of_space(rows: list[app_reports.OutOfSpace], generation: str) -> None:
+    if not rows:
+        return
+    n = next((r.n_questions for r in rows if r.n_questions is not None), None)
+    st.markdown(
+        "**Faux positifs hors vocabulaire** (questions hors des 30 tags, test récent"
+        + (f", n = {n}" if n is not None else "")
+        + ") : part des questions pour lesquelles un tag est prédit."
+    )
+    st.dataframe(
+        pd.DataFrame(
+            {
+                "Modèle": [r.model for r in rows],
+                "v1 [IC95]": [_rate_text(r.v1) for r in rows],
+                f"{generation} [IC95]": [_rate_text(r.v2) for r in rows],
+            }
+        ),
+        hide_index=True,
+    )
+
+
+def render_comparison_tab(served: app_reports.ServedReports, recommended: str) -> None:
+    comparison = app_reports.load_comparison(served)
     if comparison.empty:
-        st.info(f"Aucun rapport trouvé dans {reports_dir} : lancez make evaluate")
+        st.info(f"Aucun rapport trouvé dans {served.root} : lancez make evaluate")
         return
     for warning in comparison.warnings:
         st.caption(warning)
+    if comparison.generation != app_reports.DEFAULT_GENERATION:
+        st.markdown(
+            f"**Génération {comparison.generation}, {app_reports.split_label(comparison.split)}**"
+        )
     if comparison.models:
         st.dataframe(app_reports.comparison_table(comparison), hide_index=True)
         st.altair_chart(_quality_latency_chart(comparison, recommended))
@@ -382,9 +454,15 @@ def render_comparison_tab(reports_dir: Path, recommended: str) -> None:
             f"tag-overlap@{similarity.k} : {similarity.tag_overlap_at_k:.3f} sur "
             f"{similarity.n_indexed} questions indexées{latency} (encodeur {similarity.encoder})."
         )
+    elif comparison.similarity_note is not None:
+        st.subheader("Recherche de similarité")
+        st.caption(comparison.similarity_note)
     text = _recommendation_text(comparison, recommended)
     if text is not None:
         st.info(text)
+    if comparison.generation != app_reports.DEFAULT_GENERATION:
+        _render_evolution(app_reports.load_evolution(served, recommended), comparison.generation)
+        _render_out_of_space(app_reports.load_out_of_space(served), comparison.generation)
 
 
 def _render_page() -> None:
@@ -399,7 +477,12 @@ def _render_page() -> None:
     with similar:
         render_similar_tab(client)
     with comparison:
-        render_comparison_tab(app_reports.reports_dir_from_env(), recommended)
+        try:
+            served = app_reports.served_reports_from_env()
+        except ValueError as exc:
+            st.error(str(exc))
+        else:
+            render_comparison_tab(served, recommended)
     with by_file:
         render_file_tab(client, recommended, health)
 

@@ -35,8 +35,9 @@ dev = ["pytest", "pytest-cov", "ruff", "httpx", "ipykernel", "nbconvert", "nbfor
 extra = ["bertopic", "onnxruntime", "optimum[onnxruntime]"]
 
 [dependency-groups]
-# Closure of streamlit alone, exported with hashes for the demo images (no torch, mlflow, sklearn).
-ui = ["streamlit"]
+# Closure of streamlit and pyyaml (STACKTAGGER_CONFIG), exported with hashes for the demo images
+# (no torch, mlflow, sklearn).
+ui = ["streamlit", "pyyaml"]
 
 [build-system]
 requires = ["hatchling"]

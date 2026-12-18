@@ -46,11 +46,15 @@ services:
       paths:
         - app/**
         - src/stacktagger/app_*.py
+        - configs/**
         - deploy/render/**
         - reports/**
         - pyproject.toml
         - uv.lock
     envVars:
+      # Génération dont l'UI affiche les rapports (même variable que l'API).
+      - key: STACKTAGGER_CONFIG
+        value: /app/configs/config_v2.yaml
       # URL publique de l'API, saisie à la création du Blueprint seulement (à corriger dans le
       # Dashboard si Render a ajouté un suffixe) : https://stacktagger-api.onrender.com
       - key: API_URL

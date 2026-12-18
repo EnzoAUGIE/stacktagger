@@ -14,5 +14,7 @@
 !reports/v2/metrics/
 !reports/val_metrics.json
 !reports/similarity.json
+!reports/drift_recent.json
+!reports/v2/val_metrics.json
 **/__pycache__
 **/*.py[cod]

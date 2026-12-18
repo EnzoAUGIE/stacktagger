@@ -281,3 +281,258 @@ def test_reports_dir_defaults_to_the_project_reports(monkeypatch):
 def test_reports_dir_reads_the_environment(monkeypatch, tmp_path):
     monkeypatch.setenv("REPORTS_DIR", str(tmp_path))
     assert reports_dir_from_env() == tmp_path
+
+
+# --- served generation (STACKTAGGER_CONFIG) ------------------------------------------------------
+
+V2_CONFIG = """\
+inherits: config.yaml
+generation: v2
+paths:
+  metrics_dir: reports/v2/metrics
+  val_metrics: reports/v2/val_metrics.json
+  similarity_report: reports/v2/similarity.json
+"""
+V1_CONFIG = """\
+paths:
+  metrics_dir: reports/metrics
+  val_metrics: reports/val_metrics.json
+  similarity_report: reports/similarity.json
+  drift_report: reports/drift_recent.json
+drift:
+  max_micro_f1_drop_points: 5
+  guarded_generation: v2
+"""
+
+
+def _recent(
+    name: str, split: str, micro: float, ci: list[float], n: int, fp: float | None = None
+) -> dict:
+    payload = _metrics(name, micro, ci, 4.2)
+    payload["split"] = split
+    payload["n_samples"] = n
+    if fp is not None:
+        payload["extra"] = {
+            "out_of_space_test": {
+                "n_questions": 254,
+                "rate_any_prediction": fp,
+                "rate_ci95": [fp - 0.05, fp + 0.05],
+            }
+        }
+    return payload
+
+
+FP_V1 = {"naive": 0.0433, "tfidf_linear": 0.2992, "minilm_linear": 0.4016, "distilbert": 0.5630}
+FP_V2 = {"naive": 0.0433, "tfidf_linear": 0.2598, "minilm_linear": 0.3071, "distilbert": 0.2166}
+
+
+@pytest.fixture
+def project_v2(tmp_path) -> Path:
+    """A project root with a v1 config, a v2 config inheriting it, and v2 reports."""
+    root = tmp_path / "project"
+    (root / "configs").mkdir(parents=True)
+    (root / "configs" / "config.yaml").write_text(V1_CONFIG, encoding="utf-8")
+    (root / "configs" / "config_v2.yaml").write_text(V2_CONFIG, encoding="utf-8")
+    metrics = root / "reports" / "v2" / "metrics"
+    for name, micro in [
+        ("minilm_linear", 0.6099),
+        ("naive", 0.4501),
+        ("tfidf_linear", 0.5801),
+        ("distilbert", 0.6301),
+    ]:
+        _write(
+            metrics / f"{name}.json",
+            _recent(name, "test_recent", micro, [0.56, 0.65], 348, FP_V2[name]),
+        )
+        _write(
+            metrics / f"{name}_v1_on_test_recent.json",
+            _recent(name, "test_recent", micro - 0.07, [0.4, 0.5], 348, FP_V1[name]),
+        )
+    _write(
+        metrics / "minilm_linear_test_v1.json",
+        _recent("minilm_linear", "test_v1", 0.5968, [0.5698, 0.6255], 539),
+    )
+    _write(
+        metrics / "minilm_linear_v1_on_test_recent.json",
+        _recent(
+            "minilm_linear", "test_recent", 0.5314, [0.4885, 0.5722], 348, FP_V1["minilm_linear"]
+        ),
+    )
+    _write(
+        root / "reports" / "metrics" / "minilm_linear.json",
+        _recent("minilm_linear", "test", 0.6160, [0.5889, 0.6441], 539),
+    )
+    _write(root / "reports" / "v2" / VAL_METRICS_FILE, _val({"minilm_linear": 0.6401}))
+    _write(
+        root / "reports" / "drift_recent.json",
+        {
+            "dataset": {"n_questions": 4000},
+            "guard": {
+                "proposed_max_drop_points": 4.0,
+                "models": {"minilm_linear": {"observed_drop_points": 8.7188}},
+            },
+            "decoy": {"micro_f1": 0.1111},
+        },
+    )
+    return root
+
+
+def _served(root: Path) -> app_reports.ServedReports:
+    return app_reports.served_reports_from_config(root / "configs" / "config_v2.yaml")
+
+
+def test_paths_come_from_the_config_with_inherits_resolved(project_v2):
+    served = _served(project_v2)
+
+    assert served.generation == "v2"
+    assert served.metrics_dir == project_v2 / "reports" / "v2" / "metrics"
+    assert served.val_metrics == project_v2 / "reports" / "v2" / "val_metrics.json"
+    assert served.similarity_report == project_v2 / "reports" / "v2" / "similarity.json"
+    assert served.drift_report == project_v2 / "reports" / "drift_recent.json"
+
+
+def test_the_environment_variable_selects_the_generation(monkeypatch, project_v2):
+    monkeypatch.setenv("STACKTAGGER_CONFIG", str(project_v2 / "configs" / "config_v2.yaml"))
+    monkeypatch.setenv("REPORTS_DIR", str(project_v2 / "nowhere"))
+
+    assert app_reports.served_reports_from_env() == _served(project_v2)
+
+
+def test_without_the_variable_the_v1_layout_is_unchanged(monkeypatch, tmp_path):
+    monkeypatch.delenv("STACKTAGGER_CONFIG", raising=False)
+    monkeypatch.setenv("REPORTS_DIR", str(tmp_path))
+
+    served = app_reports.served_reports_from_env()
+
+    assert served == app_reports.legacy_reports(tmp_path)
+    assert served.generation == "v1" and served.drift_report is None
+    assert served.metrics_dir == tmp_path / "metrics"
+
+
+def test_an_unreadable_config_is_reported_not_swallowed(tmp_path):
+    with pytest.raises(ValueError, match="illisible"):
+        app_reports.served_reports_from_config(tmp_path / "configs" / "absent.yaml")
+
+
+def test_annex_files_are_not_shown_as_models(project_v2):
+    comparison = load_comparison(_served(project_v2))
+
+    assert {m.model for m in comparison.models} == {
+        "naive",
+        "tfidf_linear",
+        "minilm_linear",
+        "distilbert",
+    }
+    assert comparison.generation == "v2" and comparison.split == "test_recent"
+    assert app_reports.split_label(comparison.split) == "test récent"
+    assert comparison.models[0].micro_f1 == 0.6099
+    assert comparison.warnings == []
+
+
+def test_v2_without_similarity_report_says_so_instead_of_showing_v1_numbers(project_v2):
+    comparison = load_comparison(_served(project_v2))
+
+    assert comparison.similarity is None
+    assert comparison.similarity_note is not None
+    assert "génération v2" in comparison.similarity_note
+    assert "non réévalué" in comparison.similarity_note
+
+
+def test_v1_without_similarity_report_adds_no_note(tmp_path):
+    _write(tmp_path / "metrics" / "naive.json", _metrics("naive", 0.54, [0.5, 0.58], 0.02))
+
+    assert load_comparison(tmp_path).similarity_note is None
+
+
+def _micro(path: Path) -> float:
+    return json.loads(path.read_text(encoding="utf-8"))["classification"]["micro_f1"]
+
+
+def test_each_evolution_value_comes_from_its_own_source_file(project_v2):
+    served = _served(project_v2)
+    evolution = app_reports.load_evolution(served, "minilm_linear")
+    v1_dir, v2_dir = project_v2 / "reports" / "metrics", served.metrics_dir
+
+    assert evolution is not None
+    assert evolution.v1_on_v1_test == app_reports.Score(0.616, (0.5889, 0.6441), 539)
+    assert evolution.v1_on_v1_test.micro_f1 == _micro(v1_dir / "minilm_linear.json")
+    assert evolution.v2_on_v1_test.micro_f1 == _micro(v2_dir / "minilm_linear_test_v1.json")
+    assert evolution.v1_on_recent.micro_f1 == _micro(
+        v2_dir / "minilm_linear_v1_on_test_recent.json"
+    )
+    assert evolution.v2_on_recent.micro_f1 == _micro(v2_dir / "minilm_linear.json")
+    assert evolution.v2_on_v1_test.micro_f1 == 0.5968 != evolution.v1_on_v1_test.micro_f1
+    assert evolution.recent_n_questions == 4000
+
+
+def test_the_v1_on_v1_test_value_never_comes_from_the_test_v1_annex_file(project_v2):
+    served = _served(project_v2)
+    (project_v2 / "reports" / "metrics" / "minilm_linear.json").unlink()
+
+    evolution = app_reports.load_evolution(served, "minilm_linear")
+
+    assert evolution is not None and evolution.v1_on_v1_test is None
+
+
+def test_served_guard_uses_x_of_the_resolved_config_and_the_displayed_subtraction(project_v2):
+    served = _served(project_v2)
+    evolution = app_reports.load_evolution(served, "minilm_linear")
+
+    assert served.max_drop_points == 5
+    assert evolution.served_max_drop_points == 5
+    assert evolution.served_drop_points == pytest.approx(-1.31)  # 0.5968 - 0.6099, in points
+
+
+def test_v1_guard_comes_from_the_drift_report_not_from_the_config(project_v2):
+    evolution = app_reports.load_evolution(_served(project_v2), "minilm_linear")
+
+    assert evolution.v1_max_drop_points == 4.0  # drift report; the config says 5
+    assert evolution.v1_observed_drop_points == 8.7188
+
+
+def test_out_of_space_rates_come_from_the_v1_and_v2_files_of_the_four_models(project_v2):
+    rows = app_reports.load_out_of_space(_served(project_v2))
+
+    assert [r.model for r in rows] == ["naive", "tfidf_linear", "minilm_linear", "distilbert"]
+    for row in rows:
+        assert row.n_questions == 254
+        assert row.v1.rate == FP_V1[row.model] and row.v2.rate == FP_V2[row.model]
+        assert row.v2.ci95 == pytest.approx((FP_V2[row.model] - 0.05, FP_V2[row.model] + 0.05))
+
+
+def test_out_of_space_is_empty_in_v1(tmp_path):
+    assert app_reports.load_out_of_space(app_reports.legacy_reports(tmp_path)) == []
+
+
+def test_evolution_with_missing_files_keeps_what_exists(project_v2):
+    (project_v2 / "reports" / "drift_recent.json").unlink()
+    (project_v2 / "reports" / "v2" / "metrics" / "minilm_linear_test_v1.json").unlink()
+
+    evolution = app_reports.load_evolution(_served(project_v2), "minilm_linear")
+
+    assert evolution is not None
+    assert evolution.v2_on_v1_test is None and evolution.v1_observed_drop_points is None
+    assert evolution.served_drop_points is None and evolution.served_max_drop_points == 5
+    assert evolution.v1_on_recent is not None and evolution.v2_on_recent is not None
+
+
+def test_evolution_is_absent_in_v1_and_without_any_report(project_v2, tmp_path):
+    assert app_reports.load_evolution(app_reports.legacy_reports(tmp_path), "naive") is None
+    for path in (project_v2 / "reports").rglob("*.json"):
+        if path.name != VAL_METRICS_FILE:
+            path.unlink()
+    assert app_reports.load_evolution(_served(project_v2), "minilm_linear") is None
+
+
+def test_real_v2_reports_are_the_served_generation(monkeypatch):
+    monkeypatch.setenv("STACKTAGGER_CONFIG", str(REPO_ROOT / "configs" / "config_v2.yaml"))
+
+    served = app_reports.served_reports_from_env()
+    comparison = load_comparison(served)
+
+    assert served.metrics_dir == REPO_ROOT / "reports" / "v2" / "metrics"
+    assert comparison.generation == "v2" and comparison.split == "test_recent"
+    assert [m.model for m in comparison.models][0] == RECOMMENDED_MODEL
+    assert comparison.models[0].micro_f1 == pytest.approx(0.6099, abs=5e-5)
+    assert comparison.similarity is None
+    assert app_reports.load_evolution(served, RECOMMENDED_MODEL) is not None

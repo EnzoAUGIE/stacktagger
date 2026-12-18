@@ -6,6 +6,7 @@ client over ``FakeSession``, and ``REPORTS_DIR`` pointing at ``tmp_path``.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -22,7 +23,7 @@ from tests.fixtures.fake_api import (
     FakeResponse,
     FakeSession,
 )
-from tests.unit.test_app_reports import _metrics, _val, _write
+from tests.unit.test_app_reports import _metrics, _val, _write, project_v2  # noqa: F401
 
 APP = Path(__file__).resolve().parents[2] / "app" / "streamlit_app.py"
 EXAMPLE = "How to parse JSON in Python with requests?"
@@ -511,3 +512,108 @@ def test_sidebar_links_to_the_api_docs(monkeypatch, reports):
     at = _app(monkeypatch, FakeSession.healthy(), reports)
 
     assert "[Documentation de l'API](http://api.test/docs)" in _texts(at.sidebar.markdown)
+
+
+# --- generation served by the API (STACKTAGGER_CONFIG) -------------------------------------------
+
+
+@pytest.fixture
+def served_v2(monkeypatch, request) -> Path:
+    root = request.getfixturevalue("project_v2")
+    monkeypatch.setenv("STACKTAGGER_CONFIG", str(root / "configs" / "config_v2.yaml"))
+    return root
+
+
+def _page_text(at: AppTest) -> str:
+    parts = [_texts(at.markdown), _texts(at.caption), _texts(at.info), _texts(at.subheader)]
+    parts.extend(df.value.to_csv() for df in at.dataframe)
+    return "\n".join(parts)
+
+
+def test_v2_comparison_tab_shows_the_v2_table_and_the_generation_mention(
+    monkeypatch, reports, served_v2
+):
+    at = _app(monkeypatch, FakeSession.healthy(), reports)
+
+    assert not at.exception
+    page = _page_text(at)
+    assert "Génération v2, test récent" in page
+    assert "0.610 [0.560, 0.650]" in page  # minilm_linear v2, with its CI95
+    assert "_test_v1" not in page and "_v1_on_test_recent" not in page
+    assert "0.631" not in page  # the v1 fixture reports (REPORTS_DIR) are not read
+
+
+def test_v2_recommendation_box_has_the_v2_figures(monkeypatch, reports, served_v2):
+    at = _app(monkeypatch, FakeSession.healthy(), reports)
+
+    box = _texts(at.info)
+    assert "Modèle recommandé : minilm_linear" in box
+    assert "0.610" in box and "[0.560, 0.650]" in box
+    assert "0.640" in box  # v2 Val micro-F1
+
+
+def test_v2_shows_the_four_exact_labels_with_their_values(monkeypatch, reports, served_v2):
+    at = _app(monkeypatch, FakeSession.healthy(), reports)
+
+    page = _page_text(at)
+    assert "Évolution v1 → v2 et dérive" in page
+    assert "- v1 sur test v1 : 0.616 [0.589, 0.644]" in page
+    assert "- v2 sur test v1 : 0.597 [0.570, 0.625] (informatif, test déjà consulté)" in page
+    assert "- v1 sur test récent : 0.531 [0.488, 0.572]" in page
+    assert "- v2 sur test récent : 0.610 [0.560, 0.650]" in page
+    assert "v1 sur test v1 : 0.597" not in page  # the *_test_v1 file is the v2 model
+    assert "4000 questions" in page
+
+
+def test_v2_guard_shows_the_served_generation_first_then_v1_for_the_record(
+    monkeypatch, reports, served_v2
+):
+    at = _app(monkeypatch, FakeSession.healthy(), reports)
+
+    page = _page_text(at)
+    served = "seuil X = 5 points, baisse observée -1.31 points"
+    memo = "Garde-fou v1 (pour mémoire) : seuil X = 4 points, baisse observée 8.7 points."
+    assert served in page and "dans la tolérance" in page
+    assert memo in page
+    assert page.index(served) < page.index(memo)
+
+
+def test_v2_shows_the_out_of_space_false_positive_rates_v1_then_v2(monkeypatch, reports, served_v2):
+    at = _app(monkeypatch, FakeSession.healthy(), reports)
+
+    page = _page_text(at)
+    assert "Faux positifs hors vocabulaire" in page and "n = 254" in page
+    for model, v1, v2 in [
+        ("naive", "0.043", "0.043"),
+        ("tfidf_linear", "0.299", "0.260"),
+        ("minilm_linear", "0.402", "0.307"),
+        ("distilbert", "0.563", "0.217"),
+    ]:
+        assert re.search(rf'{model},"{v1} \[[^"]*\]","{v2} \[', page), model  # table row
+
+
+def test_v2_similarity_is_honest_and_shows_no_v1_numbers(monkeypatch, reports, served_v2):
+    at = _app(monkeypatch, FakeSession.healthy(), reports)
+
+    page = _page_text(at)
+    assert "aucun rapport de similarité pour la génération v2" in page
+    assert "4609" not in page and "0.594" not in page
+
+
+def test_v1_comparison_tab_has_no_generation_mention_nor_evolution(monkeypatch, reports):
+    monkeypatch.delenv("STACKTAGGER_CONFIG", raising=False)
+
+    at = _app(monkeypatch, FakeSession.healthy(), reports)
+
+    page = _page_text(at)
+    assert "Génération" not in page and "Évolution" not in page
+    assert "4609 questions indexées" in page
+
+
+def test_unreadable_config_shows_an_error_in_the_comparison_tab(monkeypatch, reports, tmp_path):
+    monkeypatch.setenv("STACKTAGGER_CONFIG", str(tmp_path / "absent.yaml"))
+
+    at = _app(monkeypatch, FakeSession.healthy(), reports)
+
+    assert not at.exception
+    assert "configuration illisible" in _texts(at.error)
