@@ -61,6 +61,8 @@ Deux Spaces Docker : la démo Streamlit et l'API. Les liens sont **actifs après
 
 Routes de l'API : `GET /health`, `GET /models`, `POST /predict`, `POST /predict/batch`, `POST /predict/file`, `POST /predict/compare`, `POST /similar`, `GET /docs`. Les modèles ne sont pas dans l'image : ils sont téléchargés au démarrage depuis le dépôt `EnzoAUGIE/stacktagger-models` (Mode dégradé si l'un manque ; DistilBERT n'est pas servi par défaut). Un Space sur CPU se met en veille : la première requête peut demander une à deux minutes.
 
+Seuil réglable : les routes de prédiction acceptent un champ optionnel `threshold` (0 < t < 1, sinon 422). Absent, les seuils calibrés par tag s'appliquent (`threshold_mode: "calibrated"`, `threshold_used: null`) ; présent, ce seuil remplace tous les seuils par tag pour `above_threshold` (`threshold_mode: "global"`, `threshold_used: t`). Pour `/predict/file`, c'est un champ de formulaire. La courbe micro-F1 / faux positifs hors vocabulaire en fonction du seuil global se calcule sur Val v2 seulement (`make threshold-curve-v2` → `reports/v2/threshold_curve.json`).
+
 ```bash
 API=https://enzoaugie-stacktagger-api.hf.space
 curl $API/health

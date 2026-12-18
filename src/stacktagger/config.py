@@ -49,6 +49,8 @@ class Paths(_Section):
     eda_findings: Path | None = None
     config_v2: Path | None = None
     split_report: Path | None = None  # v2 split summary (T28)
+    threshold_curve: Path | None = None  # micro-F1 and out-of-space rate vs global threshold (#42)
+    threshold_curve_figure: Path | None = None
 
 
 class LabelsConfig(_Section):
@@ -85,6 +87,22 @@ class ThresholdsConfig(_Section):
             raise ValueError("thresholds.grid_start must be < grid_stop")
         if self.grid_step <= 0:
             raise ValueError("thresholds.grid_step must be > 0")
+        return self
+
+
+class ThresholdCurveConfig(_Section):
+    """Grid of the global thresholds of the Val curve (``make threshold-curve-v2``, #42)."""
+
+    grid_start: float
+    grid_stop: float
+    grid_step: float
+
+    @model_validator(mode="after")
+    def _check_grid(self) -> ThresholdCurveConfig:
+        if not 0 < self.grid_start < self.grid_stop < 1:
+            raise ValueError("threshold_curve grid must satisfy 0 < grid_start < grid_stop < 1")
+        if self.grid_step <= 0:
+            raise ValueError("threshold_curve.grid_step must be > 0")
         return self
 
 
@@ -187,6 +205,7 @@ class Config(_Section):
     search: SearchConfig
     encoder: EncoderConfig
     drift: DriftConfig | None = None
+    threshold_curve: ThresholdCurveConfig | None = None
     generation: Literal["v1", "v2"] = "v1"
     base_config: Path | None = None  # absolute path of the parent config (``inherits``)
     models: dict[str, dict[str, Any]]

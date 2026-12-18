@@ -536,3 +536,56 @@ def test_real_v2_reports_are_the_served_generation(monkeypatch):
     assert comparison.models[0].micro_f1 == pytest.approx(0.6099, abs=5e-5)
     assert comparison.similarity is None
     assert app_reports.load_evolution(served, RECOMMENDED_MODEL) is not None
+
+
+# --- threshold curve (issue #42) -----------------------------------------------------------------
+
+
+def _curve_served(tmp_path, content: str | None):
+    path = tmp_path / "curve.json"
+    if content is not None:
+        path.write_text(content, encoding="utf-8")
+    return app_reports.ServedReports(
+        generation="v2",
+        root=tmp_path,
+        metrics_dir=tmp_path,
+        val_metrics=tmp_path / "v.json",
+        similarity_report=tmp_path / "s.json",
+        threshold_curve=path,
+    )
+
+
+def test_the_curve_is_read_as_one_row_per_model_and_threshold(tmp_path):
+    document = {
+        "schema_version": 1,
+        "n_labelled": 10,
+        "n_out_of_space": 4,
+        "models": {
+            "a": {
+                "points": [
+                    {"threshold": 0.1, "micro_f1_labelled": 0.5, "out_of_space_rate": 0.9},
+                    {"threshold": 0.2, "micro_f1_labelled": 0.6, "out_of_space_rate": 0.8},
+                ]
+            }
+        },
+    }
+    curve = app_reports.load_threshold_curve(_curve_served(tmp_path, json.dumps(document)))
+
+    assert curve is not None and (curve.n_labelled, curve.n_out_of_space) == (10, 4)
+    assert curve.points.to_dict("list") == {
+        "Modèle": ["a", "a"],
+        "Seuil global": [0.1, 0.2],
+        "micro-F1 Val (étiquetées)": [0.5, 0.6],
+        "Faux positifs hors espace": [0.9, 0.8],
+    }
+
+
+@pytest.mark.parametrize(
+    "content", [None, "{broken", "[]", '{"schema_version": 2}', '{"schema_version": 1}']
+)
+def test_a_missing_or_invalid_curve_is_none(tmp_path, content):
+    assert app_reports.load_threshold_curve(_curve_served(tmp_path, content)) is None
+
+
+def test_v1_reports_have_no_curve(tmp_path):
+    assert app_reports.load_threshold_curve(app_reports.legacy_reports(tmp_path)) is None

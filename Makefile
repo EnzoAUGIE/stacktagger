@@ -1,7 +1,7 @@
 .DEFAULT_GOAL := help
 .PHONY: help setup setup-extra data train-baseline train-bert train-bert-resume index evaluate report val-summary experiments-summary error-analysis all mlflow serve app \
 	test test-slow cov lint format docker docker-down docker-logs export-onnx onnx-parity measure-render \
-	drift drift-report drift-guard drift-notebook data-v2 train-baseline-v2 train-bert-v2 train-bert-v2-resume val-summary-v2 index-v2 evaluate-v2 report-v2 publish-v2 export-onnx-v2 onnx-parity-v2
+	drift drift-report drift-guard drift-notebook data-v2 train-baseline-v2 train-bert-v2 train-bert-v2-resume val-summary-v2 index-v2 evaluate-v2 report-v2 publish-v2 export-onnx-v2 onnx-parity-v2 threshold-curve-v2
 
 help: ## Liste les cibles disponibles
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-16s %s\n", $$1, $$2}'
@@ -136,3 +136,6 @@ measure-render: ## Mesure les images Render (512 Mo, 0,1 CPU) vers reports/rende
 	docker build -f deploy/render/api.Dockerfile -t stacktagger-render-api:local .
 	docker build -f deploy/render/ui.Dockerfile -t stacktagger-render-ui:local .
 	uv run python scripts/measure_render.py
+
+threshold-curve-v2: ## Courbe micro-F1 / faux positifs hors espace vs seuil global, sur Val v2 UNIQUEMENT, vers reports/v2/ (#42)
+	STACKTAGGER_CONFIG=configs/config_v2.yaml uv run python -m stacktagger.threshold_curve

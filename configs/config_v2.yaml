@@ -20,6 +20,8 @@ paths:
   distilbert_checkpoints: models/v2/distilbert/checkpoints
   onnx_parity: reports/v2/onnx_parity.json
   split_report: reports/v2/split_v2.json
+  threshold_curve: reports/v2/threshold_curve.json              # make threshold-curve-v2 (Val v2 seulement, #42)
+  threshold_curve_figure: reports/v2/figures/threshold_curve.png
 
 mlflow:
   experiment: stacktagger-v2

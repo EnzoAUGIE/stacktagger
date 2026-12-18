@@ -717,3 +717,62 @@ def test_file_tab_in_calibrated_mode_sends_no_threshold(monkeypatch, reports):
 
     [call] = [c for c in session.calls if c.url.endswith("/predict/file")]
     assert "threshold" not in call.data
+
+
+# --- threshold curve of the comparison tab (issue #42) -------------------------------------------
+
+CURVE = {
+    "schema_version": 1,
+    "split": "val",
+    "n_labelled": 879,
+    "n_out_of_space": 253,
+    "models": {
+        "distilbert": {
+            "calibrated": {},
+            "points": [
+                {"threshold": 0.25, "micro_f1_labelled": 0.61, "out_of_space_rate": 0.31},
+                {"threshold": 0.75, "micro_f1_labelled": 0.58, "out_of_space_rate": 0.15},
+            ],
+        }
+    },
+}
+
+
+def _with_curve_config(root: Path) -> None:
+    config = root / "configs" / "config_v2.yaml"
+    config.write_text(
+        config.read_text(encoding="utf-8") + "  threshold_curve: reports/v2/threshold_curve.json\n",
+        encoding="utf-8",
+    )
+
+
+def test_v2_comparison_tab_shows_the_curve_computed_on_val(monkeypatch, reports, served_v2):
+    _with_curve_config(served_v2)
+    _write(served_v2 / "reports" / "v2" / "threshold_curve.json", CURVE)
+    at = _app(monkeypatch, FakeSession.healthy(), reports)
+
+    assert not at.exception
+    page = _page_text(at)
+    assert "Effet du seuil global (Val)" in page
+    assert "879 questions étiquetées, 253 hors vocabulaire" in page
+    assert "jamais sur le test" in page
+    assert "indisponible" not in page
+
+
+def test_v2_comparison_tab_degrades_gracefully_without_the_curve(monkeypatch, reports, served_v2):
+    _with_curve_config(served_v2)
+    at = _app(monkeypatch, FakeSession.healthy(), reports)
+
+    assert not at.exception
+    page = _page_text(at)
+    assert "Effet du seuil global (Val)" in page
+    assert "make threshold-curve-v2" in page
+
+
+def test_v2_comparison_tab_ignores_an_unreadable_curve(monkeypatch, reports, served_v2):
+    _with_curve_config(served_v2)
+    (served_v2 / "reports" / "v2" / "threshold_curve.json").write_text("{not json", "utf-8")
+    at = _app(monkeypatch, FakeSession.healthy(), reports)
+
+    assert not at.exception
+    assert "make threshold-curve-v2" in _page_text(at)

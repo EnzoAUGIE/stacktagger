@@ -68,6 +68,10 @@ WINNERS_CURSE = (
 )
 
 
+THRESHOLD_CURVE_UNAVAILABLE = (
+    "Courbe du seuil global indisponible (reports/v2/threshold_curve.json absent : "
+    "lancez make threshold-curve-v2)."
+)
 WAKING_SPINNER = "L'API se réveille, environ 1 min…"
 UNEXPECTED_ERROR = (
     "Une erreur inattendue s'est produite. Rechargez la page ou réessayez dans un instant."
@@ -472,6 +476,34 @@ def _render_out_of_space(rows: list[app_reports.OutOfSpace], generation: str) ->
     )
 
 
+def _curve_chart(points: pd.DataFrame, column: str) -> alt.Chart:
+    return (
+        alt.Chart(points)
+        .mark_line(point=True)
+        .encode(
+            x=alt.X("Seuil global:Q", scale=alt.Scale(zero=False)),
+            y=alt.Y(f"{column}:Q"),
+            color="Modèle:N",
+            tooltip=list(points.columns),
+        )
+    )
+
+
+def _render_threshold_curve(served: app_reports.ServedReports) -> None:
+    st.subheader("Effet du seuil global (Val)")
+    curve = app_reports.load_threshold_curve(served)
+    if curve is None:
+        st.caption(THRESHOLD_CURVE_UNAVAILABLE)
+        return
+    st.caption(
+        f"Calculé sur Val uniquement ({curve.n_labelled} questions étiquetées, "
+        f"{curve.n_out_of_space} hors vocabulaire), jamais sur le test : un seuil plus haut "
+        "réduit les faux positifs hors vocabulaire mais fait manquer des tags."
+    )
+    st.altair_chart(_curve_chart(curve.points, app_reports.CURVE_COLUMNS[2]))
+    st.altair_chart(_curve_chart(curve.points, app_reports.CURVE_COLUMNS[3]))
+
+
 def render_comparison_tab(served: app_reports.ServedReports, recommended: str) -> None:
     comparison = app_reports.load_comparison(served)
     if comparison.empty:
@@ -513,6 +545,7 @@ def render_comparison_tab(served: app_reports.ServedReports, recommended: str) -
     if comparison.generation != app_reports.DEFAULT_GENERATION:
         _render_evolution(app_reports.load_evolution(served, recommended), comparison.generation)
         _render_out_of_space(app_reports.load_out_of_space(served), comparison.generation)
+        _render_threshold_curve(served)
 
 
 def _render_page() -> None:
