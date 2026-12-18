@@ -362,26 +362,64 @@ def _score_text(score: app_reports.Score | None) -> str:
     return text
 
 
+def _rate_text(rate: app_reports.Rate | None) -> str:
+    if rate is None:
+        return app_reports.MISSING
+    text = f"{rate.rate:.3f}"
+    if rate.ci95 is not None:
+        text += f" [{rate.ci95[0]:.3f}, {rate.ci95[1]:.3f}]"
+    return text
+
+
 def _render_evolution(evolution: app_reports.Evolution | None, generation: str) -> None:
     st.subheader(f"Évolution v1 → {generation} et dérive")
     if evolution is None:
         st.caption("Rapports de dérive et de comparaison v1 indisponibles : rien à afficher.")
         return
     st.markdown(
-        f"micro-F1 de **{evolution.model}** (IC95) : "
-        f"v1 sur le test v1 {_score_text(evolution.v1_on_v1_test)} ; "
-        f"v1 sur le test récent {_score_text(evolution.v1_on_recent)} ; "
-        f"{generation} sur le test récent {_score_text(evolution.v2_on_recent)}."
+        f"micro-F1 de **{evolution.model}** (IC95) :\n\n"
+        f"- v1 sur test v1 : {_score_text(evolution.v1_on_v1_test)}\n"
+        f"- {generation} sur test v1 : {_score_text(evolution.v2_on_v1_test)} "
+        "(informatif, test déjà consulté)\n"
+        f"- v1 sur test récent : {_score_text(evolution.v1_on_recent)}\n"
+        f"- {generation} sur test récent : {_score_text(evolution.v2_on_recent)}"
     )
-    guard = evolution.guard_observed_drop_points
-    if guard is not None and evolution.guard_max_drop_points is not None:
+    if evolution.served_max_drop_points is not None and evolution.served_drop_points is not None:
+        within = evolution.served_drop_points <= evolution.served_max_drop_points
         st.markdown(
-            f"Garde-fou de dérive : baisse maximale proposée "
-            f"{evolution.guard_max_drop_points:g} points de micro-F1 ; baisse observée pour "
-            f"v1 sur le jeu récent : {guard:.1f} points."
+            f"**Garde-fou {generation} (génération servie)** : seuil X = "
+            f"{evolution.served_max_drop_points:g} points, baisse observée "
+            f"{evolution.served_drop_points:.2f} points (test v1 − test récent), "
+            + ("dans la tolérance." if within else "au-delà de la tolérance.")
+        )
+    if evolution.v1_observed_drop_points is not None and evolution.v1_max_drop_points is not None:
+        st.markdown(
+            f"Garde-fou v1 (pour mémoire) : seuil X = {evolution.v1_max_drop_points:g} points, "
+            f"baisse observée {evolution.v1_observed_drop_points:.1f} points."
         )
     if evolution.recent_n_questions is not None:
         st.caption(f"Jeu récent : {evolution.recent_n_questions} questions.")
+
+
+def _render_out_of_space(rows: list[app_reports.OutOfSpace], generation: str) -> None:
+    if not rows:
+        return
+    n = next((r.n_questions for r in rows if r.n_questions is not None), None)
+    st.markdown(
+        "**Faux positifs hors vocabulaire** (questions hors des 30 tags, test récent"
+        + (f", n = {n}" if n is not None else "")
+        + ") : part des questions pour lesquelles un tag est prédit."
+    )
+    st.dataframe(
+        pd.DataFrame(
+            {
+                "Modèle": [r.model for r in rows],
+                "v1 [IC95]": [_rate_text(r.v1) for r in rows],
+                f"{generation} [IC95]": [_rate_text(r.v2) for r in rows],
+            }
+        ),
+        hide_index=True,
+    )
 
 
 def render_comparison_tab(served: app_reports.ServedReports, recommended: str) -> None:
@@ -424,6 +462,7 @@ def render_comparison_tab(served: app_reports.ServedReports, recommended: str) -
         st.info(text)
     if comparison.generation != app_reports.DEFAULT_GENERATION:
         _render_evolution(app_reports.load_evolution(served, recommended), comparison.generation)
+        _render_out_of_space(app_reports.load_out_of_space(served), comparison.generation)
 
 
 def _render_page() -> None:

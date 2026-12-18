@@ -90,6 +90,10 @@ class ServedReports:
     val_metrics: Path
     similarity_report: Path
     drift_report: Path | None = None
+    v1_metrics_dir: Path | None = None  # metrics of the inherited (v1) config
+    max_drop_points: float | None = (
+        None  # X of the served generation (drift.max_micro_f1_drop_points)
+    )
 
 
 @dataclass(frozen=True)
@@ -130,12 +134,33 @@ class Evolution:
     """v1 -> v2 and drift figures of one model, each read from an existing report (or ``None``)."""
 
     model: str
-    v1_on_v1_test: Score | None
-    v1_on_recent: Score | None
-    v2_on_recent: Score | None
+    v1_on_v1_test: Score | None  # <v1 metrics_dir>/<model>.json
+    v2_on_v1_test: (
+        Score | None
+    )  # <metrics_dir>/<model>_test_v1.json (informative, test already seen)
+    v1_on_recent: Score | None  # <metrics_dir>/<model>_v1_on_test_recent.json
+    v2_on_recent: Score | None  # <metrics_dir>/<model>.json
     recent_n_questions: int | None
-    guard_max_drop_points: float | None
-    guard_observed_drop_points: float | None
+    served_max_drop_points: float | None  # X of the served generation, from the config
+    served_drop_points: float | None  # displayed subtraction: v2 on test v1 - v2 on recent
+    v1_max_drop_points: float | None  # drift report, guard.proposed_max_drop_points
+    v1_observed_drop_points: float | None  # drift report, guard.models.<model>
+
+
+@dataclass(frozen=True)
+class Rate:
+    rate: float
+    ci95: tuple[float, float] | None
+
+
+@dataclass(frozen=True)
+class OutOfSpace:
+    """Share of out-of-vocabulary questions that get a (false) tag, v1 then v2, recent test."""
+
+    model: str
+    n_questions: int | None
+    v1: Rate | None
+    v2: Rate | None
 
 
 def reports_dir_from_env() -> Path:
@@ -172,9 +197,15 @@ def served_reports_from_config(config_path: Path) -> ServedReports:
     raw = _read_yaml(config_path)
     parent_name = raw.pop("inherits", None)
     paths: dict[str, Any] = {}
+    drift: dict[str, Any] = {}
+    v1_metrics: Any = None
     if parent_name:
-        paths.update(_read_yaml(config_path.parent / str(parent_name)).get("paths") or {})
+        parent = _read_yaml(config_path.parent / str(parent_name))
+        paths.update(parent.get("paths") or {})
+        drift.update(parent.get("drift") or {})
+        v1_metrics = paths.get("metrics_dir")
     paths.update(raw.get("paths") or {})
+    drift.update(raw.get("drift") or {})
     root = config_path.parent.parent
     try:
         metrics_dir, val_metrics, similarity = (
@@ -184,14 +215,16 @@ def served_reports_from_config(config_path: Path) -> ServedReports:
         )
     except KeyError as exc:
         raise ValueError(f"configuration invalide : paths.{exc.args[0]} manquant") from exc
-    drift = paths.get("drift_report")
+    drift_report = paths.get("drift_report")
     return ServedReports(
         generation=str(raw.get("generation") or DEFAULT_GENERATION),
         root=metrics_dir.parent,
         metrics_dir=metrics_dir,
         val_metrics=val_metrics,
         similarity_report=similarity,
-        drift_report=root / drift if drift else None,
+        drift_report=root / drift_report if drift_report else None,
+        v1_metrics_dir=root / v1_metrics if v1_metrics else None,
+        max_drop_points=drift.get("max_micro_f1_drop_points"),
     )
 
 
@@ -349,17 +382,57 @@ def load_evolution(served: ServedReports, model: str) -> Evolution | None:
     warnings: list[str] = []
     metrics = served.metrics_dir
     drift = _read(served.drift_report, warnings) if served.drift_report else None
+    v1_on_v1 = (
+        _score(_read(served.v1_metrics_dir / f"{model}.json", warnings))
+        if served.v1_metrics_dir
+        else None
+    )
+    v2_on_v1 = _score(_read(metrics / f"{model}{V1_TEST_SUFFIX}.json", warnings))
+    v2_on_recent = _score(_read(metrics / f"{model}.json", warnings))
+    drop = None
+    if v2_on_v1 is not None and v2_on_recent is not None:
+        drop = (v2_on_v1.micro_f1 - v2_on_recent.micro_f1) * 100  # definition of the guard
     evolution = Evolution(
         model=model,
-        v1_on_v1_test=_score(_read(metrics / f"{model}{V1_TEST_SUFFIX}.json", warnings)),
+        v1_on_v1_test=v1_on_v1,
+        v2_on_v1_test=v2_on_v1,
         v1_on_recent=_score(_read(metrics / f"{model}{V1_RECENT_SUFFIX}.json", warnings)),
-        v2_on_recent=_score(_read(metrics / f"{model}.json", warnings)),
+        v2_on_recent=v2_on_recent,
         recent_n_questions=_get(drift, "dataset", "n_questions"),
-        guard_max_drop_points=_get(drift, "guard", "proposed_max_drop_points"),
-        guard_observed_drop_points=_get(drift, "guard", "models", model, "observed_drop_points"),
+        served_max_drop_points=served.max_drop_points,
+        served_drop_points=drop,
+        v1_max_drop_points=_get(drift, "guard", "proposed_max_drop_points"),
+        v1_observed_drop_points=_get(drift, "guard", "models", model, "observed_drop_points"),
     )
-    figures = [v for k, v in vars(evolution).items() if k != "model"]
+    figures = [
+        v for k, v in vars(evolution).items() if k not in ("model", "served_max_drop_points")
+    ]
     return evolution if any(v is not None for v in figures) else None
+
+
+def _rate(data: dict[str, Any] | None) -> Rate | None:
+    value = _get(data, "extra", "out_of_space_test", "rate_any_prediction")
+    if value is None:
+        return None
+    return Rate(float(value), _ci95(_get(data, "extra", "out_of_space_test", "rate_ci95")))
+
+
+def load_out_of_space(served: ServedReports) -> list[OutOfSpace]:
+    """False-positive rate on out-of-vocabulary questions, v1 then v2, for the four models."""
+    if served.generation == DEFAULT_GENERATION:
+        return []
+    warnings: list[str] = []
+    rows = []
+    for name in MODEL_NAMES:
+        v1 = _read(served.metrics_dir / f"{name}{V1_RECENT_SUFFIX}.json", warnings)
+        v2 = _read(served.metrics_dir / f"{name}.json", warnings)
+        n = _get(v2, "extra", "out_of_space_test", "n_questions")
+        if n is None:
+            n = _get(v1, "extra", "out_of_space_test", "n_questions")
+        row = OutOfSpace(name, n, _rate(v1), _rate(v2))
+        if row.v1 is not None or row.v2 is not None:
+            rows.append(row)
+    return rows
 
 
 def recommend(c: Comparison, recommended: str = RECOMMENDED_MODEL) -> Recommendation | None:

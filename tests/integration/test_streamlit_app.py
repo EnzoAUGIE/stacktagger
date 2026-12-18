@@ -6,6 +6,7 @@ client over ``FakeSession``, and ``REPORTS_DIR`` pointing at ``tmp_path``.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -551,16 +552,44 @@ def test_v2_recommendation_box_has_the_v2_figures(monkeypatch, reports, served_v
     assert "0.640" in box  # v2 Val micro-F1
 
 
-def test_v2_shows_the_evolution_and_drift_section(monkeypatch, reports, served_v2):
+def test_v2_shows_the_four_exact_labels_with_their_values(monkeypatch, reports, served_v2):
     at = _app(monkeypatch, FakeSession.healthy(), reports)
 
     page = _page_text(at)
     assert "Évolution v1 → v2 et dérive" in page
-    assert "0.597 [0.570, 0.625]" in page  # v1 on the v1 test
-    assert "0.531 [0.488, 0.572]" in page  # v1 on the recent test
-    assert "baisse maximale proposée 4 points" in page
-    assert "8.7 points" in page
+    assert "- v1 sur test v1 : 0.616 [0.589, 0.644]" in page
+    assert "- v2 sur test v1 : 0.597 [0.570, 0.625] (informatif, test déjà consulté)" in page
+    assert "- v1 sur test récent : 0.531 [0.488, 0.572]" in page
+    assert "- v2 sur test récent : 0.610 [0.560, 0.650]" in page
+    assert "v1 sur test v1 : 0.597" not in page  # the *_test_v1 file is the v2 model
     assert "4000 questions" in page
+
+
+def test_v2_guard_shows_the_served_generation_first_then_v1_for_the_record(
+    monkeypatch, reports, served_v2
+):
+    at = _app(monkeypatch, FakeSession.healthy(), reports)
+
+    page = _page_text(at)
+    served = "seuil X = 5 points, baisse observée -1.31 points"
+    memo = "Garde-fou v1 (pour mémoire) : seuil X = 4 points, baisse observée 8.7 points."
+    assert served in page and "dans la tolérance" in page
+    assert memo in page
+    assert page.index(served) < page.index(memo)
+
+
+def test_v2_shows_the_out_of_space_false_positive_rates_v1_then_v2(monkeypatch, reports, served_v2):
+    at = _app(monkeypatch, FakeSession.healthy(), reports)
+
+    page = _page_text(at)
+    assert "Faux positifs hors vocabulaire" in page and "n = 254" in page
+    for model, v1, v2 in [
+        ("naive", "0.043", "0.043"),
+        ("tfidf_linear", "0.299", "0.260"),
+        ("minilm_linear", "0.402", "0.307"),
+        ("distilbert", "0.563", "0.217"),
+    ]:
+        assert re.search(rf'{model},"{v1} \[[^"]*\]","{v2} \[', page), model  # table row
 
 
 def test_v2_similarity_is_honest_and_shows_no_v1_numbers(monkeypatch, reports, served_v2):
