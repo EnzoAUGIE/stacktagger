@@ -15,7 +15,6 @@ logger = logging.getLogger(__name__)
 RECENT_COLUMNS: tuple[str, ...] = ("question", "tag1", "tag2", "tag3", "tag4", "tag5")
 RECENT_SOURCE = "recent"
 RECENT_ID_PREFIX = "r-"
-_TAG_COLUMNS = RECENT_COLUMNS[1:]
 _UTF8_BOM = b"\xef\xbb\xbf"
 
 
@@ -57,7 +56,9 @@ def load_recent(path: Path) -> tuple[pd.DataFrame, RecentLoadStats]:
         doublequote=True,
     )
     if tuple(raw.columns) != RECENT_COLUMNS:
-        raise ValueError(f"Expected columns {list(RECENT_COLUMNS)} in {path}, got {list(raw.columns)}")
+        raise ValueError(
+            f"Expected columns {list(RECENT_COLUMNS)} in {path}, got {list(raw.columns)}"
+        )
 
     post_ids: list[str] = []
     titles: list[str] = []

@@ -6,11 +6,13 @@ Seam: ``load_config``. Every test that needs a project layout builds one under
 
 from __future__ import annotations
 
+import json
 import shutil
 from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import pytest
 import yaml
 
@@ -100,4 +102,80 @@ def report_project(tmp_project: Config) -> Config:
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(REPORT_FIXTURES / name, target)
     shutil.copy(REAL_SERVING_PATH, paths.serving)
+    return tmp_project
+
+
+RECENT_LABELS = ["java", "php", "python", "ruby"]
+RECENT_CSV_ROWS = [
+    "question;tag1;tag2;tag3;tag4;tag5",
+    "alpha java;Java;JSON;;;",
+    "beta php;php;;;;",
+    "gamma python;python;java;;;",
+    "delta rust;rust;swiftui;;;",
+    "go java tutorial;go;;;;",
+    "zeta;;;;;",
+    "eta php;php;rust;;;",
+]
+RECENT_REFERENCE_MICRO_F1 = {
+    "naive": 0.5,
+    "tfidf_linear": 0.6,
+    "minilm_linear": 0.9,
+    "distilbert": 0.7,
+}
+
+
+def recent_reference(name: str, labels: list[str]) -> dict:
+    """Hand-written ``reports/metrics/<name>.json`` with sentinel values (never recomputed)."""
+    micro = RECENT_REFERENCE_MICRO_F1[name]
+    return {
+        "model": name,
+        "split": "test",
+        "generated_at": "2026-01-01T00:00:00Z",
+        "git_commit": "abc1234",
+        "n_samples": 100,
+        "labels": labels,
+        "classification": {
+            "micro_f1": micro,
+            "macro_f1": micro - 0.1,
+            "per_tag_f1": {tag: 0.25 + 0.01 * j for j, tag in enumerate(labels)},
+        },
+        "ranking": {"precision_at_1": micro + 0.01, "recall_at_3": micro + 0.02},
+        "robustness": {"micro_f1_ci95": [micro - 0.05, micro + 0.05]},
+    }
+
+
+@pytest.fixture
+def recent_project(tmp_project: Config) -> Config:
+    """``tmp_project`` with a v1 project (labels, historical dataset, references, serving).
+
+    Adds the recent CSV (``RECENT_CSV_ROWS``, with BOM). Labels are ``RECENT_LABELS``; ``ruby``
+    has no recent question. The historical dataset holds one title shared with the recent file.
+    """
+    paths = tmp_project.paths
+    for target in (paths.labels, paths.dataset, paths.serving, paths.recent_csv):
+        target.parent.mkdir(parents=True, exist_ok=True)
+    paths.labels.write_text(json.dumps({"labels": RECENT_LABELS}), encoding="utf-8")
+    historical = pd.DataFrame(
+        {
+            "post_id": [1, 2, 3, 4],
+            "title": ["Alpha Java", "old ruby question", "old java question", "old php question"],
+            "tags": [["java"], ["ruby", "actionscript-3"], ["java", "xml"], ["php"]],
+            "labels": [["java"], ["ruby"], ["java"], ["php"]],
+        }
+    )
+    historical.to_parquet(paths.dataset)
+    paths.serving.write_text("default_model: minilm_linear\n", encoding="utf-8")
+    paths.distilbert_experiments.parent.mkdir(parents=True, exist_ok=True)
+    paths.distilbert_experiments.write_text(
+        json.dumps(
+            {"configs": [{"retained": False, "std": 0.1}, {"retained": True, "std": 0.0034}]}
+        ),
+        encoding="utf-8",
+    )
+    paths.metrics_dir.mkdir(parents=True, exist_ok=True)
+    for name in RECENT_REFERENCE_MICRO_F1:
+        (paths.metrics_dir / f"{name}.json").write_text(
+            json.dumps(recent_reference(name, RECENT_LABELS)), encoding="utf-8"
+        )
+    paths.recent_csv.write_bytes(b"\xef\xbb\xbf" + "\n".join(RECENT_CSV_ROWS).encode("utf-8"))
     return tmp_project
