@@ -39,7 +39,7 @@ Le test récent n'est ouvert qu'une fois. v1 est réévalué sur les mêmes ques
 | v1 | 0.531 [0.489, 0.572] | 0.440 | 0.489 | 0.449 | 0.034 | 0.583 | 0.289 | 0.740 | 0.684 |
 | v2 | 0.610 [0.568, 0.651] | 0.464 | 0.515 | 0.533 | 0.028 | 0.644 | 0.310 | 0.792 | 0.734 |
 
-Latence 1 titre p50 / p95 : 5.72 / 6.71 ms (CPU) ; batch 32 p50 : 39.5 ms ; taille : 91.9 Mo (v1 : 91.9 Mo). <!-- source: reports/v2/metrics/minilm_linear.json#ops -->
+Latence 1 titre p50 / p95 : 5.72 / 6.71 ms (CPU) ; batch 32 p50 : 39.5 ms ; taille : 91.9 Mo (v1 : 91.9 Mo, `reports/metrics/minilm_linear.json`). Le fichier `minilm_linear_v1_on_test_recent.json` indique 205.1 Mo : cette taille est mesurée sur le dossier `models/minilm_linear/` de v1, qui contient aussi l'export ONNX (T26). <!-- source: reports/v2/metrics/minilm_linear.json#ops -->
 
 ## Faux positifs hors espace (négatifs du test, n = 254)
 
@@ -61,12 +61,16 @@ Statut : informatif, déjà consulté. Contrôle de non-régression, jamais un a
 
 ## Métriques sur la Val v2 (ont servi au réglage)
 
-<!-- source: reports/v2/val_metrics.json#models.minilm_linear -->
-| micro-F1 (Val mixte) | macro-F1 | samples-F1 | Hamming | P@1 | P@3 | R@3 | LRAP |
-|---|---|---|---|---|---|---|---|
-| 0.604 | 0.608 | 0.430 | 0.027 | 0.525 | 0.250 | 0.786 | 0.804 |
+<!-- source: reports/v2/val_metrics.json#models.minilm_linear (classification.micro_f1, val_labelled, val_out_of_space) -->
+Le micro-F1 de la Val mixte (étiquetées et négatifs, n = 1132) est l'objectif de réglage : **0.604**. Les autres métriques sont calculées sur les questions étiquetées seulement (n = 879), car P@k, LRAP et samples-F1 sont faussés par les négatifs.
 
-La Val mêle questions étiquetées et négatifs : ce n'est pas un argument de comparaison.
+| micro-F1 (étiquetées) | macro-F1 | samples-F1 | Hamming | P@1 | P@3 | R@3 | LRAP |
+|---|---|---|---|---|---|---|---|
+| 0.625 | 0.622 | 0.554 | 0.031 | 0.676 | 0.322 | 0.786 | 0.748 |
+
+Taux de faux positifs hors espace sur la Val (négatifs, n = 253) : 0.261.
+
+La Val a servi au réglage : ce n'est pas un argument de comparaison.
 
 ## Limites
 

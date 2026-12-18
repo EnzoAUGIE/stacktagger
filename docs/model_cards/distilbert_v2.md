@@ -70,12 +70,16 @@ Statut : informatif, déjà consulté. Contrôle de non-régression, jamais un a
 
 ## Métriques sur la Val v2 (ont servi au réglage)
 
-<!-- source: reports/v2/val_metrics.json#models.distilbert -->
-| micro-F1 (Val mixte) | macro-F1 | samples-F1 | Hamming | P@1 | P@3 | R@3 | LRAP |
-|---|---|---|---|---|---|---|---|
-| 0.629 | 0.623 | 0.445 | 0.021 | 0.499 | 0.232 | 0.723 | 0.768 |
+<!-- source: reports/v2/val_metrics.json#models.distilbert (classification.micro_f1, val_labelled, val_out_of_space) -->
+Le micro-F1 de la Val mixte (étiquetées et négatifs, n = 1132) est l'objectif de réglage : **0.629**. Les autres métriques sont calculées sur les questions étiquetées seulement (n = 879), car P@k, LRAP et samples-F1 sont faussés par les négatifs.
 
-La Val mêle questions étiquetées et négatifs : ce n'est pas un argument de comparaison.
+| micro-F1 (étiquetées) | macro-F1 | samples-F1 | Hamming | P@1 | P@3 | R@3 | LRAP |
+|---|---|---|---|---|---|---|---|
+| 0.647 | 0.634 | 0.573 | 0.025 | 0.643 | 0.298 | 0.723 | 0.701 |
+
+Taux de faux positifs hors espace sur la Val (négatifs, n = 253) : 0.194.
+
+La Val a servi au réglage : ce n'est pas un argument de comparaison.
 
 ## Limites
 

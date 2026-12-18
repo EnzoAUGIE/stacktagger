@@ -61,12 +61,16 @@ Statut : informatif, déjà consulté. Contrôle de non-régression, jamais un a
 
 ## Métriques sur la Val v2 (ont servi au réglage)
 
-<!-- source: reports/v2/val_metrics.json#models.naive -->
-| micro-F1 (Val mixte) | macro-F1 | samples-F1 | Hamming | P@1 | P@3 | R@3 | LRAP |
-|---|---|---|---|---|---|---|---|
-| 0.486 | 0.475 | 0.273 | 0.023 | 0.360 | 0.176 | 0.570 | 0.641 |
+<!-- source: reports/v2/val_metrics.json#models.naive (classification.micro_f1, val_labelled, val_out_of_space) -->
+Le micro-F1 de la Val mixte (étiquetées et négatifs, n = 1132) est l'objectif de réglage : **0.486**. Les autres métriques sont calculées sur les questions étiquetées seulement (n = 879), car P@k, LRAP et samples-F1 sont faussés par les négatifs.
 
-La Val mêle questions étiquetées et négatifs : ce n'est pas un argument de comparaison.
+| micro-F1 (étiquetées) | macro-F1 | samples-F1 | Hamming | P@1 | P@3 | R@3 | LRAP |
+|---|---|---|---|---|---|---|---|
+| 0.489 | 0.479 | 0.351 | 0.030 | 0.464 | 0.227 | 0.570 | 0.537 |
+
+Taux de faux positifs hors espace sur la Val (négatifs, n = 253) : 0.036.
+
+La Val a servi au réglage : ce n'est pas un argument de comparaison.
 
 ## Limites
 

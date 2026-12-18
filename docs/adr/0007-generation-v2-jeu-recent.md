@@ -22,11 +22,11 @@ T27 a mesuré la dérive des modèles v1 sur les questions récentes (`reports/d
 | minilm_linear | 0.531 [0.489 ; 0.572] | 0.610 [0.568 ; 0.651] | +0.078 | 0.583 → 0.644 | 0.740 → 0.792 |
 | distilbert | 0.458 [0.414 ; 0.504] | 0.611 [0.565 ; 0.657] | +0.153 | 0.503 → 0.615 | 0.584 → 0.717 |
 
-Les IC95 de `naive` sont identiques par construction (même règle, mêmes seuils) ; ceux de `minilm_linear` se recouvrent, ceux de `tfidf_linear` et `distilbert` ne se recouvrent pas.
+Les prédictions de `naive` sont identiques entre v1 et v2 : sa décision ne dépend que de la règle de mots-clés, et les seuils réglés sur chaque Val, bien que différents (par exemple `c#` 0.10 en v2 contre 0.15 en v1, `reports/v2/metrics/naive.json#thresholds` et `naive_v1_on_test_recent.json#thresholds`), donnent les mêmes ensembles prédits, d'où des micro-F1 et IC95 identiques. Seul le classement (P@1, R@3) change avec les priors. Les IC95 de `minilm_linear` se recouvrent entre générations ; ceux de `tfidf_linear` et `distilbert` ne se recouvrent pas.
 
-Macro-F1 en deux lectures. Sur 30 labels, un label absent du test compte 0 ; sur les labels présents, il est ignoré. <!-- source: reports/v2/metrics/<modèle>.json#classification.macro_f1 et #extra.macro_f1_present_labels -->
+Macro-F1 en deux lectures. Sur 30 labels, un label absent du test compte 0 ; sur les labels présents, il est ignoré. Le nombre de labels présents dépend de la population : sur tout le jeu récent (T27), 28 labels sur 30 sont présents (`reports/drift_recent.json#models.<m>.recent.n_present_labels`) ; sur les 348 questions étiquetées du test récent v2, 27 le sont (`reports/v2/metrics/<m>.json#extra.n_present_labels`). Le tableau ci-dessous utilise les 27 du test récent v2. <!-- source: reports/v2/metrics/<modèle>.json#classification.macro_f1 et #extra.macro_f1_present_labels -->
 
-| Modèle | macro-F1 sur les 30 labels, v1 → v2 | macro-F1 sur les labels présents (27), v1 → v2 |
+| Modèle | macro-F1 sur les 30 labels, v1 → v2 | macro-F1 sur les labels présents (27, test récent v2), v1 → v2 |
 |---|---|---|
 | naive | 0.408 → 0.408 | 0.454 → 0.454 |
 | tfidf_linear | 0.393 → 0.460 | 0.437 → 0.511 |
@@ -74,6 +74,7 @@ Ce Test a déjà servi à l'évaluation de v1. Le score de v2 n'y est qu'un cont
 | minilm_linear | 91.9 | 91.9 | 5.72 | 6.5 (mps:0) |
 | distilbert | 268.9 | 268.9 | 11.18 | 1887.7 (mps) |
 
+- Le dossier `models/minilm_linear/` de v1 pèse 205.1 Mo (ONNX inclus, T26), valeur de `reports/v2/metrics/minilm_linear_v1_on_test_recent.json#ops.model_size_mb` ; le tableau cite 91.9 Mo, valeur de `reports/metrics/minilm_linear.json#ops`.
 - Render sert `minilm_linear` et `naive` (ADR 0006). En v2, la taille de `minilm_linear` reste de 91.9 Mo (v1 : 91.9 Mo) : l'encodeur figé est le même, seule la tête linéaire change. `naive` reste négligeable (0.006 Mo).
 - **Non mesuré en v2** : la mémoire sous `--memory=512m --cpus=0.1` et la Parité ONNX. Les mesures de l'ADR 0006 (`memory.peak` de 409.0 à 412.0 MiB sur 3 passages) valent pour la génération v1. <!-- source: reports/render_local.json#passes --> Avant un déploiement v2, ces mesures sont à rejouer.
 - `tfidf_linear` passe de 41.5 à 90.4 Mo, mais il n'est pas servi sur Render. `distilbert` (268.9 Mo, torch) ne l'est pas non plus.
@@ -88,8 +89,8 @@ Ce Test a déjà servi à l'évaluation de v1. Le score de v2 n'y est qu'un cont
 
 ## Options
 
-- **Garder v1** : aucun changement, la dérive de T27 reste ouverte ; le garde-fou nocturne continue de mesurer la baisse.
-- **Basculer en v2** : `serving.yaml`, `drift.guarded_generation`, X, publication Hub v2, `render.yaml`, export ONNX et Parité, nouvelles mesures de mémoire.
+- **Garder v1** : aucun changement, la dérive de T27 reste ouverte ; `drift-watch` sera rouge chaque nuit tant que v1 est gardée, car la baisse de 8.72 points de `minilm_linear` dépasse X = 4 (`reports/drift_recent.json#models.minilm_linear.delta.drop_points`, `configs/config.yaml`).
+- **Basculer en v2** : `STACKTAGGER_CONFIG` vers `configs/config_v2.yaml` (`deploy/render/serving.yaml` reste inchangé), `drift.guarded_generation`, X, publication Hub v2, `render.yaml`, export ONNX et Parité, nouvelles mesures de mémoire.
 - **Autre combinaison** (par exemple v2 pour un seul modèle) : à préciser par Enzo.
 
 ## Décision

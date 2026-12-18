@@ -61,12 +61,16 @@ Statut : informatif, déjà consulté. Contrôle de non-régression, jamais un a
 
 ## Métriques sur la Val v2 (ont servi au réglage)
 
-<!-- source: reports/v2/val_metrics.json#models.tfidf_linear -->
-| micro-F1 (Val mixte) | macro-F1 | samples-F1 | Hamming | P@1 | P@3 | R@3 | LRAP |
-|---|---|---|---|---|---|---|---|
-| 0.601 | 0.626 | 0.413 | 0.024 | 0.511 | 0.233 | 0.740 | 0.781 |
+<!-- source: reports/v2/val_metrics.json#models.tfidf_linear (classification.micro_f1, val_labelled, val_out_of_space) -->
+Le micro-F1 de la Val mixte (étiquetées et négatifs, n = 1132) est l'objectif de réglage : **0.601**. Les autres métriques sont calculées sur les questions étiquetées seulement (n = 879), car P@k, LRAP et samples-F1 sont faussés par les négatifs.
 
-La Val mêle questions étiquetées et négatifs : ce n'est pas un argument de comparaison.
+| micro-F1 (étiquetées) | macro-F1 | samples-F1 | Hamming | P@1 | P@3 | R@3 | LRAP |
+|---|---|---|---|---|---|---|---|
+| 0.618 | 0.638 | 0.532 | 0.028 | 0.659 | 0.300 | 0.740 | 0.718 |
+
+Taux de faux positifs hors espace sur la Val (négatifs, n = 253) : 0.202.
+
+La Val a servi au réglage : ce n'est pas un argument de comparaison.
 
 ## Limites
 
