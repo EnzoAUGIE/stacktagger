@@ -6,6 +6,11 @@ ONNX fp32 and ONNX int8, keeps the head and thresholds of ``minilm_linear`` unch
 single-title latency. The int8 graph is selected only if its micro-F1 stays within
 ``encoder.onnx.max_micro_f1_delta`` of torch; an fp32 graph outside that bound means the export
 is wrong and nothing is written. The Test split is never read.
+
+For the v2 generation Val mixes labelled questions, Negatives (no label) and recent questions the
+similarity index (a copy of the v1 one) does not contain. The micro-F1, which is the criterion,
+covers the whole Val (both encoders see the same questions); the Tag-overlap@k covers the Val
+questions present in the index only, and the report says how many.
 """
 
 from __future__ import annotations
@@ -93,6 +98,24 @@ def tag_overlap(
     return float(np.mean(shares)), neighbours
 
 
+def _indexed_questions(
+    index: SimilarityIndex, post_ids: list[Any]
+) -> tuple[np.ndarray, np.ndarray]:
+    """Positions in ``post_ids`` of the questions present in ``index``, and their index rows.
+
+    Ids may be ``int`` (v1) or ``str`` (v2: ``"1987528"`` or ``"r-12"``); an id that is not an
+    integer, or that the index does not contain, is left out.
+    """
+    known = set(index.post_ids)
+    positions = [
+        i
+        for i, post_id in enumerate(post_ids)
+        if str(post_id).isdecimal() and int(post_id) in known
+    ]
+    rows = index.rows_of([post_ids[i] for i in positions])
+    return np.array(positions, dtype=np.int64), rows
+
+
 def _latency_p50_ms(encoder: TextEncoder, titles: list[str], cfg: Config) -> float:
     lat = cfg.evaluation.latency
     for i in range(lat.n_warmup):
@@ -140,13 +163,13 @@ def run_parity(
     if model.labels != val.labels:
         raise ValueError("The labels of minilm_linear differ from those of the processed data")
     index = SimilarityIndex.load(cfg.paths.similarity_index, torch_encoder)
-    rows = index.rows_of(val.post_ids.tolist())
+    positions, rows = _indexed_questions(index, val.post_ids.tolist())
     k = cfg.search.k
 
     def evaluate_encoder(encoder: TextEncoder) -> dict[str, Any]:
         embeddings = encoder.encode(val.titles)
         predictions = apply_thresholds(model.head.predict_proba(embeddings), model.thresholds)
-        share, neighbours = tag_overlap(index, embeddings, rows, k)
+        share, neighbours = tag_overlap(index, embeddings[positions], rows, k)
         return {
             "embeddings": embeddings,
             "predictions": predictions,
@@ -200,6 +223,11 @@ def run_parity(
         "generated_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "split": PARITY_SPLIT,
         "n_questions": len(val.titles),
+        "val_composition": {
+            "n_labelled": int((val.Y.sum(axis=1) > 0).sum()),
+            "n_without_label": int((val.Y.sum(axis=1) == 0).sum()),
+        },
+        "tag_overlap_n_questions": len(positions),
         "encoder": {
             "name": params["encoder"],
             "batch_size": params["batch_size"],
