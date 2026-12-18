@@ -17,6 +17,7 @@ htmlcov/
 /mlartifacts/
 *.onnx
 /logs/
+/dist/
 
 # Notebooks
 .ipynb_checkpoints/
