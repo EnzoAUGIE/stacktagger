@@ -22,10 +22,8 @@ def project(tmp_path: Path) -> Path:
     for name in ("config.yaml", "config_v2.yaml", "serving.yaml"):
         shutil.copy(REPO / "configs" / name, root / "configs" / name)
     shutil.copytree(FIXTURES / "reports", root / "reports")
-    config = root / "configs" / "config.yaml"
-    text = config.read_text(encoding="utf-8")
-    assert "guarded_generation: v1" in text
-    config.write_text(text.replace("guarded_generation: v1", "guarded_generation: v2"))
+    text = (root / "configs" / "config.yaml").read_text(encoding="utf-8")
+    assert "guarded_generation: v2" in text  # ADR 0007: v2 accepted
     return root
 
 
@@ -40,5 +38,5 @@ def test_v2_guard_resolves_the_real_config_v2_paths(project):
 
 
 def test_v2_guard_cli_exits_with_the_drift_verdict(project):
-    # fixture drop = 6 points, real X = 4 points (configs/config.yaml): drift, exit code 1
+    # fixture drop = 6 points, real X = 5 points (configs/config.yaml): drift, exit code 1
     assert main(["--config", str(project / "configs" / "config.yaml")]) == 1

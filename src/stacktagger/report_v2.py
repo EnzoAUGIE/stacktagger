@@ -437,7 +437,7 @@ def _section_guard(s: V2Sources) -> list[str]:
                     f"{g['drop_points']:.2f}",
                 ],
                 ["Verdict mécanique", verdict],
-                ["Rappel : X v1 (`configs/config.yaml`, points)", x_v1],
+                ["Rappel : X de `configs/config.yaml` (points)", x_v1],
             ],
         ),
     ]

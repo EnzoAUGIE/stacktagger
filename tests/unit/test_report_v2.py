@@ -132,7 +132,8 @@ def test_guard_v2_computes_x_from_the_v2_confidence_intervals(cfg):
     drop = 100 * (fx.MEASURES[m]["v2_test_v1"][0] - fx.MEASURES[m]["v2_recent"][0])
     assert f"| {drop:.2f} |" in text
     assert "| Verdict mécanique | dans X v2 |" in text
-    assert "| Rappel : X v1 (`configs/config.yaml`, points) | 4 |" in text
+    x_config = f"{cfg.drift.max_micro_f1_drop_points:.0f}"
+    assert f"| Rappel : X de `configs/config.yaml` (points) | {x_config} |" in text
 
 
 def test_guard_v2_verdict_flips_beyond_x(cfg):

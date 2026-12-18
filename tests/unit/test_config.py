@@ -173,8 +173,8 @@ def test_real_config_declares_the_drift_section():
     drift = load_config(REAL_CONFIG).drift
     assert drift is not None
     assert drift.n_emerging_tags == 20
-    assert drift.max_micro_f1_drop_points == 4
-    assert drift.guarded_generation == "v1"
+    assert drift.max_micro_f1_drop_points == 5
+    assert drift.guarded_generation == "v2"
 
 
 def _drift_override(**changes):

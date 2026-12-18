@@ -51,8 +51,8 @@ evaluation:
 
 drift:
   n_emerging_tags: 20                # tags émergents listés (hors Top-30 v1, absents du jeu historique)
-  max_micro_f1_drop_points: 4        # X, en points de micro-F1 (validé par Enzo, T29.0)
-  guarded_generation: v1             # v1 | v2 : génération servie, gardée par le test de dérive (ADR 0007)
+  max_micro_f1_drop_points: 5        # X, en points de micro-F1 (v2 : recalculé sur les IC95 v2, ADR 0007 ; v1 : 4)
+  guarded_generation: v2             # v1 | v2 : génération servie, gardée par le test de dérive (ADR 0007)
 
 regression:
   min_val_micro_f1: 0.58            # seuil de non-régression de M1 (test @slow, T13)

@@ -1,6 +1,6 @@
-# Génération v2 (jeu récent) contre v1 : brouillon de décision pour la mise en production
+# Génération v2 (jeu récent) contre v1 : décision pour la mise en production
 
-> **Brouillon.** Cet ADR présente les mesures et laisse la décision à Enzo. Il ne recommande pas de génération. Aucun `render.yaml`, aucune publication Hub, aucun zip ni export ONNX v2 n'ont été produits.
+> **Accepté : v2.** Les mesures ci-dessous ont été présentées sans recommandation, puis Enzo a retenu v2 (section « Décision »). À la date de cette décision, aucun `render.yaml`, aucune publication Hub, aucun zip ni export ONNX v2 n'ont été produits : ces étapes sont lancées par Enzo.
 
 T27 a mesuré la dérive des modèles v1 sur les questions récentes (`reports/drift_recent.json`). T28 a entraîné une génération v2 avec les mêmes hyperparamètres, sur un Train élargi aux questions récentes, et ouvert une seule fois le test récent v2. Les deux générations sont comparées sur **les mêmes questions** de ce test. Le critère de l'ADR 0005 s'applique tel quel : Test seul, IC95, puis P@1 et R@3, puis latence.
 
@@ -62,7 +62,7 @@ Ce Test a déjà servi à l'évaluation de v1. Le score de v2 n'y est qu'un cont
 - **X v1 = 4 points** de micro-F1 (`configs/config.yaml`, `drift.max_micro_f1_drop_points`), validé par Enzo. <!-- source: configs/config.yaml -->
 - **X v2 recalculé** avec la méthode de T27 appliquée aux IC v2 de `minilm_linear` : X = ceil(100 × √(h_ref² + h_récent²)), où h_ref = 0.0279 (IC95 de v2 sur le Test v1) et h_récent = 0.0415 (IC95 de v2 sur le test récent). Résultat : **X v2 = 5 points**. <!-- source: reports/v2/comparison.md#7 (bloc guard-v2) -->
 - Baisse observée de v2 (Test v1 − test récent) : -1.31 points, donc dans X v2. Pour v1, la baisse mesurée en T27 sur tout le jeu récent était de 8.72 points. <!-- source: reports/drift_recent.json -->
-- Si v2 est retenue, `drift.guarded_generation` passe à `v2` et X à 5 dans `configs/config.yaml` (étape à faire par Enzo ; rien n'a été modifié).
+- v2 étant retenue, `drift.guarded_generation` vaut `v2` et X vaut 5 dans `configs/config.yaml`. <!-- source: configs/config.yaml -->
 
 ## Taille, latence et mémoire pour Render (512 Mo)
 
@@ -95,4 +95,13 @@ Ce Test a déjà servi à l'évaluation de v1. Le score de v2 n'y est qu'un cont
 
 ## Décision
 
-**Décision : À DÉCIDER PAR ENZO**
+**Décision : Accepté : v2.** `minilm_linear` v2 est servi sur Render ; `naive` reste inchangé (ses prédictions sont identiques entre v1 et v2).
+
+Justification, avec les chiffres des sections ci-dessus :
+
+- **Gain sur le test récent.** Micro-F1 de `minilm_linear` : 0.531 → 0.610. Taux de faux positifs hors vocabulaire : 40,2 % → 30,7 %.
+- **Perte limitée sur l'ancien test**, qui n'est qu'informatif et déjà consulté : 0.616 → 0.597.
+- **Gain non prouvé à 95 %.** Les IC95 de `minilm_linear` se recouvrent entre v1 et v2 sur 348 questions. La décision est assumée au vu de la cohérence entre modèles (les trois modèles entraînés gagnent sur le test récent) et de la baisse des faux positifs hors vocabulaire.
+- **Risque mémoire et ONNX jugé faible, à vérifier.** L'encodeur est figé : seule la tête linéaire change, donc la taille reste de 91.9 Mo. La mémoire sous `--memory=512m --cpus=0.1` et la Parité ONNX sur Val v2 ne sont pas mesurées en v2 : elles sont à rejouer avant le déploiement (section « Taille, latence et mémoire »).
+
+Suites, lancées par Enzo : export ONNX et Parité v2, publication Hub, patch Render (`deploy/render/render_v2.patch`). Le seuil de dérive suit la génération gardée : X = 5 points pour v2 (X = 4 pour v1).
