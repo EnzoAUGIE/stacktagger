@@ -56,6 +56,9 @@ drift-report: ## Régénère reports/drift_recent.md et le bloc de docs/EDA_FIND
 drift-guard: ## Garde-fou de dérive du modèle servi : lit les JSON, ne réévalue rien ; code 1 si la baisse dépasse X (T29)
 	uv run python -m stacktagger.drift_guard
 
+drift-notebook: ## Exécute notebooks/03_drift.ipynb (lit reports/drift_recent.json seulement, ne réévalue rien) (T28)
+	uv run jupyter nbconvert --to notebook --execute --inplace notebooks/03_drift.ipynb
+
 data-v2: ## Construit data/processed/v2/ (dataset, labels, split avec négatifs) et reports/v2/split_v2.json (T28)
 	STACKTAGGER_CONFIG=configs/config_v2.yaml uv run python -m stacktagger.data.make_dataset_v2
 
