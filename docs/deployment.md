@@ -241,6 +241,36 @@ Démo (UI) sous les mêmes limites (passage 1) : `/_stcore/health` répond aprè
 | « Trop de titres : 100 au maximum par lot. » | limite de Render (0,1 CPU) | découper le fichier, ou relever `STACKTAGGER_MAX_BATCH_TITLES` (à remesurer) |
 | « Le traitement de ce fichier dépasse le délai d'attente » | fichier de titres longs, à 0,1 CPU (délai de l'UI : 600 s ; le calcul continue côté API après l'abandon) | réduire le nombre de lignes et attendre la fin du calcul précédent |
 
+### Passage à la génération v2 (après décision de l'ADR 0007)
+
+**Rien de ce qui suit n'est appliqué** : `render.yaml` et `deploy/render/api.Dockerfile` servent toujours la génération v1. La modification est préparée sous la forme d'un patch git, `deploy/render/render_v2.patch`, que seul le propriétaire du dépôt applique, après avoir décidé en faveur de v2 (ADR 0007, « À décider par Enzo »).
+
+Le patch ne touche que deux fichiers :
+
+| Fichier | Changement |
+|---|---|
+| `render.yaml` (service `stacktagger-api`) | `STACKTAGGER_CONFIG` = `/app/configs/config_v2.yaml` (les modèles sont alors cherchés dans `models/v2`) ; `reports/v2/metrics/**` dans `buildFilter.paths` ; `STACKTAGGER_MODELS_REVISION` remplacée par un emplacement `<SHA_V2 …>` |
+| `deploy/render/api.Dockerfile` | copie de `reports/v2/metrics/` dans l'image (lue par `GET /models` en v2) |
+
+Les modèles servis restent `minilm_linear` et `naive` (`deploy/render/serving.yaml` inchangé). Les architectures sont identiques à celles de v1 : la mémoire attendue est la même, mais **aucune mesure n'a été refaite** pour v2 ; `make measure-render` est proposé en option avant le déploiement.
+
+Procédure :
+
+```bash
+# 1. Exporter l'encodeur de v2 et vérifier la parité sur Val v2 (critère 0.002 inchangé)
+make export-onnx-v2 && make onnx-parity-v2
+# 2. Publier v2 dans le sous-dossier v2/ du dépôt de modèles (essai à blanc d'abord : make publish-v2)
+STACKTAGGER_CONFIG=configs/config_v2.yaml uv run python scripts/publish_models_hf.py --push
+STACKTAGGER_CONFIG=configs/config_v2.yaml uv run python scripts/publish_models_hf.py --onnx --push   # affiche le SHA
+STACKTAGGER_CONFIG=configs/config_v2.yaml uv run python scripts/publish_models_hf.py --verify-revision <SHA>
+# 3. Vérifier que le patch s'applique, remplacer l'emplacement du SHA, puis l'appliquer
+git apply --check deploy/render/render_v2.patch
+sed -i '' 's/<SHA_V2 affiché par publish_models_hf.py --onnx --push>/<SHA>/' deploy/render/render_v2.patch   # macOS
+git apply deploy/render/render_v2.patch
+```
+
+Dans `configs/config.yaml`, la bascule demande aussi `drift.guarded_generation: v2` et `drift.max_micro_f1_drop_points` égal au X v2 du bloc `guard-v2` de `reports/v2/comparison.md`.
+
 ## Hugging Face Spaces (T24) : alternative payante
 
 La création de ces Spaces renvoie désormais une erreur 402 : le déploiement gratuit est celui de la section [Render](#render-t26). Ce qui suit est conservé pour un compte Hugging Face payant.

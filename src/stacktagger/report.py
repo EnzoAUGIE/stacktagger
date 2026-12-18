@@ -303,7 +303,9 @@ def _config_facts(cfg: Config) -> dict[str, Any]:
             "batch_size": latency.batch_size,
         },
         "paths": {
-            key: _rel(getattr(cfg.paths, key), cfg.root) for key in type(cfg.paths).model_fields
+            key: _rel(getattr(cfg.paths, key), cfg.root)
+            for key in type(cfg.paths).model_fields
+            if getattr(cfg.paths, key) is not None  # optional paths (e.g. v2 only) may be unset
         },
         "history": _rel(cfg.paths.models_dir / CURVES_MODEL / HISTORY_FILE, cfg.root),
     }

@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 import pytest
 
-from stacktagger.data.split import stratified_split
+from stacktagger.data.split import random_split, stratified_split
 
 RATIOS = {"train": 0.70, "val": 0.15, "test": 0.15}
 
@@ -73,3 +75,71 @@ def test_duplicate_post_ids_raise(data):
     dup[1] = dup[0]
     with pytest.raises(ValueError, match="duplicate"):
         stratified_split(dup, Y, RATIOS, seed=42)
+
+
+# --- random_split (Negatives of the v2 split, no stratification) ---------------------------
+
+
+@pytest.fixture
+def ids():
+    return np.array([f"r-{i}" for i in range(1, 201)])
+
+
+def test_random_split_parts_are_disjoint_and_cover_all_ids(ids):
+    parts = random_split(ids, RATIOS, seed=42)
+    assert set(parts) == {"train", "val", "test"}
+    union = np.concatenate(list(parts.values()))
+    assert len(set(union.tolist())) == len(union)
+    assert sorted(union.tolist()) == sorted(ids.tolist())
+
+
+def test_random_split_sizes_follow_the_two_step_shuffle_split_convention(ids):
+    n = len(ids)
+    n_rest = math.ceil((RATIOS["val"] + RATIOS["test"]) * n)
+    n_test = math.ceil(RATIOS["test"] / (RATIOS["val"] + RATIOS["test"]) * n_rest)
+    parts = random_split(ids, RATIOS, seed=42)
+    assert len(parts["train"]) == n - n_rest
+    assert len(parts["test"]) == n_test
+    assert len(parts["val"]) == n_rest - n_test
+
+
+def test_random_split_is_deterministic_for_a_fixed_seed(ids):
+    a, b, c = (random_split(ids, RATIOS, seed=s) for s in (42, 42, 7))
+    assert all(np.array_equal(a[k], b[k]) for k in a)
+    assert any(not np.array_equal(a[k], c[k]) for k in a)
+
+
+def test_random_split_parts_are_sorted_and_independent_of_the_input_order(ids):
+    shuffled = ids[np.random.default_rng(3).permutation(len(ids))]
+    parts = random_split(ids, RATIOS, seed=42)
+    for part in parts.values():
+        assert part.tolist() == sorted(part.tolist())
+    # the draw depends on the position of each id: a permuted input is a different draw
+    assert any(
+        not np.array_equal(parts[k], random_split(shuffled, RATIOS, seed=42)[k]) for k in parts
+    )
+
+
+def test_random_split_ratios_not_summing_to_one_raise(ids):
+    with pytest.raises(ValueError, match="sum to 1"):
+        random_split(ids, {"train": 0.8, "val": 0.15, "test": 0.15}, seed=42)
+
+
+def test_random_split_duplicate_ids_raise(ids):
+    dup = ids.copy()
+    dup[1] = dup[0]
+    with pytest.raises(ValueError, match="duplicate"):
+        random_split(dup, RATIOS, seed=42)
+
+
+def test_random_split_with_too_few_ids_raises_instead_of_an_empty_part():
+    with pytest.raises(ValueError):
+        random_split(np.array(["r-1", "r-2"]), RATIOS, seed=42)
+
+
+def test_random_split_leaves_stratified_split_untouched(data):
+    post_ids, Y = data
+    before = stratified_split(post_ids, Y, RATIOS, seed=42)
+    random_split(post_ids, RATIOS, seed=42)
+    after = stratified_split(post_ids, Y, RATIOS, seed=42)
+    assert all(np.array_equal(before[k], after[k]) for k in before)

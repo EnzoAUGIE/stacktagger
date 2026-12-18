@@ -8,8 +8,11 @@ import pytest
 from stacktagger.metrics import (
     apply_thresholds,
     bootstrap_ci,
+    bootstrap_rate_ci,
     classification_metrics,
+    labelled_mask,
     optimize_thresholds,
+    out_of_space_metrics,
     precision_at_k,
     precision_at_k_upper_bound,
     ranking_metrics,
@@ -166,3 +169,81 @@ def test_precision_at_k_upper_bound_of_zero_question_is_zero():
 def test_precision_at_k_upper_bound_rejects_k_below_one():
     with pytest.raises(ValueError):
         precision_at_k_upper_bound(np.ones((2, 3), dtype=np.int8), 0)
+
+
+# --- Negatives and out-of-space helpers (T28) -------------------------------------------------
+
+
+def test_labelled_mask_flags_rows_with_at_least_one_label():
+    Y = np.array([[0, 0, 0], [0, 1, 0], [1, 1, 0], [0, 0, 0]])
+    assert labelled_mask(Y).tolist() == [False, True, True, False]
+
+
+def test_labelled_mask_of_an_empty_matrix_is_an_empty_mask():
+    mask = labelled_mask(np.zeros((0, 3), dtype=np.int8))
+    assert mask.shape == (0,) and mask.dtype == bool
+
+
+def test_out_of_space_metrics_on_a_hand_built_case():
+    labels = ["a", "b", "c"]
+    Y_pred = np.array([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 0, 0]])
+    out = out_of_space_metrics(Y_pred, labels)
+    assert out["n_questions"] == 4
+    assert out["rate_any_prediction"] == pytest.approx(2 / 4)
+    assert out["mean_predicted_labels"] == pytest.approx(3 / 4)
+    assert out["top_predicted_tags"] == [
+        {"tag": "a", "n_questions": 2},
+        {"tag": "b", "n_questions": 1},
+    ]
+
+
+def test_out_of_space_metrics_without_question_gives_none_rates():
+    out = out_of_space_metrics(np.zeros((0, 2), dtype=np.int8), ["a", "b"])
+    assert out == {
+        "n_questions": 0,
+        "rate_any_prediction": None,
+        "mean_predicted_labels": None,
+        "top_predicted_tags": [],
+    }
+
+
+def test_out_of_space_metrics_keeps_the_ten_most_predicted_tags_ties_by_name():
+    labels = [f"t{i:02d}" for i in range(12)]
+    Y_pred = np.eye(12, dtype=np.int8)  # every tag predicted exactly once
+    top = out_of_space_metrics(Y_pred, labels)["top_predicted_tags"]
+    assert [item["tag"] for item in top] == labels[:10]
+
+
+def test_bootstrap_rate_ci_is_deterministic_for_a_fixed_seed():
+    flags = np.random.default_rng(0).random(300) < 0.4
+    first = bootstrap_rate_ci(flags, 500, 0.95, 42)
+    assert first == bootstrap_rate_ci(flags, 500, 0.95, 42)
+    assert first != bootstrap_rate_ci(flags, 500, 0.95, 43)
+    low, high = first
+    assert low <= flags.mean() <= high
+
+
+def test_bootstrap_rate_ci_of_constant_flags_is_degenerate():
+    assert bootstrap_rate_ci(np.zeros(8, dtype=bool), 100, 0.95, 42) == (0.0, 0.0)
+    assert bootstrap_rate_ci(np.ones(8, dtype=bool), 100, 0.95, 42) == (1.0, 1.0)
+
+
+def test_bootstrap_rate_ci_without_question_raises():
+    with pytest.raises(ValueError, match="at least one"):
+        bootstrap_rate_ci(np.zeros(0, dtype=bool), 100, 0.95, 42)
+
+
+def test_out_of_space_metrics_equal_the_drift_section_on_the_same_models(recent_project):
+    from stacktagger.data.preprocess import add_labels, binarize
+    from stacktagger.data.recent import load_recent
+    from stacktagger.drift import run_drift
+    from tests.conftest import RECENT_LABELS
+    from tests.fixtures.fake_models import KeywordModel
+
+    model = KeywordModel(RECENT_LABELS, {}, 0)
+    report = run_drift(recent_project, load=lambda name, cfg: model)
+    recent, _ = load_recent(recent_project.paths.recent_csv)
+    Y_pred = apply_thresholds(model.predict_proba(recent["title"].tolist()), model.thresholds)
+    Y = binarize(add_labels(recent, RECENT_LABELS)["labels"].tolist(), RECENT_LABELS)
+    section = out_of_space_metrics(Y_pred[~labelled_mask(Y)], RECENT_LABELS)
+    assert section == report["models"]["naive"]["out_of_space"]

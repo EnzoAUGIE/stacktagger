@@ -49,7 +49,7 @@ _MAKE_DATA_HINT = "Run `make data` first."
 class SplitData:
     """One Split: ids, cleaned titles (not lowercased) and the multi-hot label matrix."""
 
-    post_ids: np.ndarray  # (n,) int64
+    post_ids: np.ndarray  # (n,) int64 for the v1 split, str for the v2 one ("r-<n>" ids)
     titles: list[str]
     Y: np.ndarray  # (n, n_labels) int8, columns in ``labels`` order
     labels: list[str]
@@ -84,7 +84,7 @@ def load_split(cfg: Config, name: str) -> SplitData:
     splits = json.loads(_require(cfg.paths.splits).read_text(encoding="utf-8"))
     labels = load_labels(cfg)
     dataset = load_dataset(cfg).set_index("post_id")
-    post_ids = np.asarray(splits[name], dtype=np.int64)
+    post_ids = np.asarray(splits[name])
     rows = dataset.loc[post_ids]
     return SplitData(
         post_ids=post_ids,

@@ -1,7 +1,7 @@
 .DEFAULT_GOAL := help
 .PHONY: help setup setup-extra data train-baseline train-bert train-bert-resume index evaluate report val-summary experiments-summary error-analysis all mlflow serve app \
 	test test-slow cov lint format docker docker-down docker-logs export-onnx onnx-parity measure-render \
-	drift drift-report
+	drift drift-report data-v2 train-baseline-v2 train-bert-v2 train-bert-v2-resume val-summary-v2 index-v2 evaluate-v2 report-v2 publish-v2 export-onnx-v2 onnx-parity-v2
 
 help: ## Liste les cibles disponibles
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-16s %s\n", $$1, $$2}'
@@ -52,6 +52,40 @@ drift: ## Mesure la dérive des modèles v1 sur le jeu récent (OUVERTURE UNIQUE
 
 drift-report: ## Régénère reports/drift_recent.md et le bloc de docs/EDA_FINDINGS.md depuis le JSON (T27)
 	uv run python -m stacktagger.drift_report
+
+data-v2: ## Construit data/processed/v2/ (dataset, labels, split avec négatifs) et reports/v2/split_v2.json (T28)
+	STACKTAGGER_CONFIG=configs/config_v2.yaml uv run python -m stacktagger.data.make_dataset_v2
+
+train-baseline-v2: ## Entraîne naive, tfidf_linear, minilm_linear en v2 vers models/v2/ (T28)
+	STACKTAGGER_CONFIG=configs/config_v2.yaml uv run python -m stacktagger.train --model naive --model tfidf_linear --model minilm_linear
+
+train-bert-v2: ## Entraîne DistilBERT v2 (3 seeds, checkpoints models/v2/distilbert/checkpoints, long : caffeinate -i) (T28)
+	STACKTAGGER_CONFIG=configs/config_v2.yaml uv run python -m stacktagger.train --model distilbert
+
+train-bert-v2-resume: ## Reprend DistilBERT v2 depuis ses checkpoints (T28)
+	STACKTAGGER_CONFIG=configs/config_v2.yaml uv run python -m stacktagger.train --model distilbert --resume
+
+val-summary-v2: ## Recopie les métriques de Val v2 de models/v2/*/train_meta.json vers reports/v2/val_metrics.json (T28)
+	STACKTAGGER_CONFIG=configs/config_v2.yaml uv run python -m stacktagger.export_val
+
+index-v2: ## COPIE l'index de similarité v1 vers models/v2/ (même encodeur ; ne jamais lancer make index en v2) (T28)
+	mkdir -p models/v2/similarity_index
+	cp -R models/similarity_index/. models/v2/similarity_index/
+
+evaluate-v2: ## OUVERTURE UNIQUE du test récent v2 : 12 JSON dans reports/v2/metrics/ (T28, à la toute fin)
+	STACKTAGGER_CONFIG=configs/config_v2.yaml uv run python -m stacktagger.evaluate_v2
+
+report-v2: ## Génère reports/v2/comparison.md et ses figures depuis les JSON de reports/v2/ (T28, après evaluate-v2)
+	STACKTAGGER_CONFIG=configs/config_v2.yaml uv run python -m stacktagger.report_v2
+
+publish-v2: ## ESSAI À BLANC de la publication Hub dans v2/ (liste les fichiers ; --push est réservé à Enzo) (T28)
+	STACKTAGGER_CONFIG=configs/config_v2.yaml uv run python scripts/publish_models_hf.py
+
+export-onnx-v2: ## Exporte l'encodeur de models/v2/minilm_linear en ONNX fp32 (PRÉPARÉ, non exécuté ; extras dl et serve) (T28)
+	STACKTAGGER_CONFIG=configs/config_v2.yaml uv run python scripts/export_onnx.py --no-quantize
+
+onnx-parity-v2: ## Parité ONNX / torch sur Val v2 vers reports/v2/onnx_parity.json (PRÉPARÉ, non exécuté) (T28)
+	STACKTAGGER_CONFIG=configs/config_v2.yaml uv run python -m stacktagger.onnx_parity
 
 mlflow: ## Interface MLflow sur :5000
 	uv run mlflow ui --backend-store-uri "$$(uv run python -m stacktagger.tracking)" --port 5000
