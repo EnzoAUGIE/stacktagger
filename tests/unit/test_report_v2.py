@@ -167,7 +167,9 @@ def test_the_report_never_recommends(cfg):
 
 
 def test_render_is_idempotent(cfg):
-    assert render(cfg) == render(cfg)
+    first = render(cfg)
+    second = render(cfg)
+    assert first == second
 
 
 def test_write_report_writes_the_markdown_and_three_figures(cfg):
