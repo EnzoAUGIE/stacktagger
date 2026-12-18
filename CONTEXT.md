@@ -52,12 +52,16 @@ _Éviter_ : drift (en prose française), dégradation
 Une **Prédiction** non vide pour une **Question hors espace** du **Jeu récent**.
 _Éviter_ : fausse alerte
 
+**Négatif** :
+Une **Question hors espace** du **Jeu récent** que le **Split** de la génération `v2` inclut, avec un ensemble de **Labels** vide : le modèle apprend qu'une **Prédiction** n'est parfois pas attendue. Le taux de **Faux positifs hors espace** se mesure sur les **Négatifs** du **Test récent**.
+_Éviter_ : exemple négatif (ambigu avec un tag absent), question rejetée
+
 **Génération** :
 `v1` (entraînée sur le **Jeu historique**) ou `v2` (**Jeu historique** et **Jeu récent**). On ne dit pas « version de modèle ».
 _Éviter_ : version, release
 
 **Test récent** :
-Le **Test** de la génération `v2`, formé uniquement de questions du **Jeu récent**.
+Le **Test** de la génération `v2`, formé uniquement de questions du **Jeu récent** : ses **Questions étiquetées** et les **Négatifs** de la part test. Les métriques se calculent sur les **Questions étiquetées** ; les **Négatifs** servent au taux de **Faux positifs hors espace**.
 _Éviter_ : test v2 (ambigu avec la génération)
 
 **Test v1 (informatif, déjà consulté)** :
@@ -91,7 +95,7 @@ Une **Question** qui possède au moins un **Label** (3 573 **Questions** du jeu 
 _Éviter_ : question valide, question filtrée
 
 **Question hors espace** :
-Une **Question** qui n'a que des **Tags rares** (1 036 **Questions** du jeu historique). Elle est exclue de l'entraînement et de l'évaluation, mais reste dans l'**Index de similarité**.
+Une **Question** qui n'a que des **Tags rares** (1 036 **Questions** du jeu historique). En `v1`, elle n'apparaît dans aucun **Split** ; en `v2`, seuls les **Négatifs**, **Questions hors espace** du **Jeu récent**, entrent dans le **Split**, avec un ensemble de **Labels** vide. Les autres sont exclues de l'entraînement et de l'évaluation, mais restent dans l'**Index de similarité**.
 _Éviter_ : question rejetée, question non labellisée
 
 ### Découpage
