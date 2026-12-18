@@ -1,0 +1,336 @@
+{
+  "schema_version": 1,
+  "split": "val",
+  "generated_at": "2026-12-18T11:31:41Z",
+  "source": "models/<name>/train_meta.json (+ seeds.json)",
+  "models": {
+    "distilbert": {
+      "trained_at": "2026-12-18T11:28:51+00:00",
+      "n_val": 1132,
+      "classification": {
+        "micro_f1": 0.6289243437982501,
+        "macro_f1": 0.6226096926933186,
+        "samples_f1": 0.4451413427561837,
+        "hamming_loss": 0.02123085983510012
+      },
+      "ranking": {
+        "precision_at_1": 0.4991166077738516,
+        "precision_at_3": 0.23174322732626618,
+        "recall_at_3": 0.7225066363291618,
+        "lrap": 0.7678012227028668
+      },
+      "train_time_s": 1887.7426909999995,
+      "train_device": "mps",
+      "seeds": {
+        "mean": 0.6238892297053529,
+        "std": 0.007158796950432452,
+        "per_seed": [
+          {
+            "seed": 42,
+            "best_epoch": 6,
+            "val_micro_f1": 0.6156941649899397
+          },
+          {
+            "seed": 43,
+            "best_epoch": 12,
+            "val_micro_f1": 0.6289243437982501
+          },
+          {
+            "seed": 44,
+            "best_epoch": 9,
+            "val_micro_f1": 0.6270491803278688
+          }
+        ]
+      },
+      "val_labelled": {
+        "n": 879,
+        "classification": {
+          "micro_f1": 0.6465608465608466,
+          "macro_f1": 0.6335304279298105,
+          "samples_f1": 0.5732650739476678,
+          "hamming_loss": 0.02533181645809632
+        },
+        "ranking": {
+          "precision_at_1": 0.6427758816837316,
+          "precision_at_3": 0.29844520288206294,
+          "recall_at_3": 0.7225066363291618,
+          "lrap": 0.7009681275308811
+        }
+      },
+      "val_out_of_space": {
+        "n_questions": 253,
+        "rate_any_prediction": 0.19367588932806323,
+        "mean_predicted_labels": 0.20948616600790515,
+        "top_predicted_tags": [
+          {
+            "tag": "python",
+            "n_questions": 10
+          },
+          {
+            "tag": "javascript",
+            "n_questions": 8
+          },
+          {
+            "tag": "c#",
+            "n_questions": 6
+          },
+          {
+            "tag": "java",
+            "n_questions": 6
+          },
+          {
+            "tag": "php",
+            "n_questions": 5
+          },
+          {
+            "tag": "c++",
+            "n_questions": 4
+          },
+          {
+            "tag": "android",
+            "n_questions": 3
+          },
+          {
+            "tag": "c",
+            "n_questions": 3
+          },
+          {
+            "tag": "iphone",
+            "n_questions": 3
+          },
+          {
+            "tag": "sql",
+            "n_questions": 2
+          }
+        ]
+      }
+    },
+    "minilm_linear": {
+      "trained_at": "2026-12-18T10:55:47+00:00",
+      "n_val": 1132,
+      "classification": {
+        "micro_f1": 0.603956043956044,
+        "macro_f1": 0.6082313600915491,
+        "samples_f1": 0.4304728251724718,
+        "hamming_loss": 0.026531213191990578
+      },
+      "ranking": {
+        "precision_at_1": 0.5247349823321554,
+        "precision_at_3": 0.2502944640753828,
+        "recall_at_3": 0.7861205915813424,
+        "lrap": 0.8040375998861623
+      },
+      "train_time_s": 6.45099879099871,
+      "train_device": "mps:0",
+      "seeds": null,
+      "val_labelled": {
+        "n": 879,
+        "classification": {
+          "micro_f1": 0.6245454545454545,
+          "macro_f1": 0.6220560311190088,
+          "samples_f1": 0.5543745598353107,
+          "hamming_loss": 0.031323473644292756
+        },
+        "ranking": {
+          "precision_at_1": 0.6757679180887372,
+          "precision_at_3": 0.3223359878649982,
+          "recall_at_3": 0.7861205915813424,
+          "lrap": 0.7476343152117579
+        }
+      },
+      "val_out_of_space": {
+        "n_questions": 253,
+        "rate_any_prediction": 0.2608695652173913,
+        "mean_predicted_labels": 0.2964426877470356,
+        "top_predicted_tags": [
+          {
+            "tag": "java",
+            "n_questions": 20
+          },
+          {
+            "tag": "python",
+            "n_questions": 10
+          },
+          {
+            "tag": "android",
+            "n_questions": 9
+          },
+          {
+            "tag": "c#",
+            "n_questions": 8
+          },
+          {
+            "tag": "javascript",
+            "n_questions": 6
+          },
+          {
+            "tag": "iphone",
+            "n_questions": 4
+          },
+          {
+            "tag": ".net",
+            "n_questions": 3
+          },
+          {
+            "tag": "database",
+            "n_questions": 3
+          },
+          {
+            "tag": "html",
+            "n_questions": 3
+          },
+          {
+            "tag": "sql",
+            "n_questions": 3
+          }
+        ]
+      }
+    },
+    "naive": {
+      "trained_at": "2026-12-18T10:55:34+00:00",
+      "n_val": 1132,
+      "classification": {
+        "micro_f1": 0.48613797549967763,
+        "macro_f1": 0.4747683535699608,
+        "samples_f1": 0.2727767962308598,
+        "hamming_loss": 0.02346878680800942
+      },
+      "ranking": {
+        "precision_at_1": 0.36042402826855124,
+        "precision_at_3": 0.17638398115429918,
+        "recall_at_3": 0.5703450891164201,
+        "lrap": 0.6407368049453882
+      },
+      "train_time_s": 0.032056333002401516,
+      "train_device": "cpu",
+      "seeds": null,
+      "val_labelled": {
+        "n": 879,
+        "classification": {
+          "micro_f1": 0.4889753566796368,
+          "macro_f1": 0.4791794354461825,
+          "samples_f1": 0.35128934395145994,
+          "hamming_loss": 0.02988244216913159
+        },
+        "ranking": {
+          "precision_at_1": 0.4641638225255973,
+          "precision_at_3": 0.22715206674251043,
+          "recall_at_3": 0.5703450891164201,
+          "lrap": 0.5373311299182917
+        }
+      },
+      "val_out_of_space": {
+        "n_questions": 253,
+        "rate_any_prediction": 0.03557312252964427,
+        "mean_predicted_labels": 0.03557312252964427,
+        "top_predicted_tags": [
+          {
+            "tag": "android",
+            "n_questions": 4
+          },
+          {
+            "tag": "asp.net",
+            "n_questions": 1
+          },
+          {
+            "tag": "database",
+            "n_questions": 1
+          },
+          {
+            "tag": "java",
+            "n_questions": 1
+          },
+          {
+            "tag": "vb.net",
+            "n_questions": 1
+          },
+          {
+            "tag": "xml",
+            "n_questions": 1
+          }
+        ]
+      }
+    },
+    "tfidf_linear": {
+      "trained_at": "2026-12-18T10:55:40+00:00",
+      "n_val": 1132,
+      "classification": {
+        "micro_f1": 0.6009950248756218,
+        "macro_f1": 0.625939398530736,
+        "samples_f1": 0.41312468450277634,
+        "hamming_loss": 0.023616018845700824
+      },
+      "ranking": {
+        "precision_at_1": 0.5114840989399293,
+        "precision_at_3": 0.2332155477031802,
+        "recall_at_3": 0.7398558968524839,
+        "lrap": 0.7807149504747131
+      },
+      "train_time_s": 4.990246125002159,
+      "train_device": "cpu",
+      "seeds": null,
+      "val_labelled": {
+        "n": 879,
+        "classification": {
+          "micro_f1": 0.6179028132992327,
+          "macro_f1": 0.6377188065237613,
+          "samples_f1": 0.5320331545587518,
+          "hamming_loss": 0.02832764505119454
+        },
+        "ranking": {
+          "precision_at_1": 0.658703071672355,
+          "precision_at_3": 0.3003412969283277,
+          "recall_at_3": 0.7398558968524839,
+          "lrap": 0.7175987758104375
+        }
+      },
+      "val_out_of_space": {
+        "n_questions": 253,
+        "rate_any_prediction": 0.2015810276679842,
+        "mean_predicted_labels": 0.21739130434782608,
+        "top_predicted_tags": [
+          {
+            "tag": "java",
+            "n_questions": 12
+          },
+          {
+            "tag": "sql",
+            "n_questions": 7
+          },
+          {
+            "tag": "c#",
+            "n_questions": 6
+          },
+          {
+            "tag": "android",
+            "n_questions": 5
+          },
+          {
+            "tag": "c++",
+            "n_questions": 4
+          },
+          {
+            "tag": "python",
+            "n_questions": 4
+          },
+          {
+            "tag": "javascript",
+            "n_questions": 3
+          },
+          {
+            "tag": ".net",
+            "n_questions": 2
+          },
+          {
+            "tag": "c",
+            "n_questions": 2
+          },
+          {
+            "tag": "html",
+            "n_questions": 2
+          }
+        ]
+      }
+    }
+  }
+}
