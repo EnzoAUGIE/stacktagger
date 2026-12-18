@@ -236,7 +236,7 @@ class ApiClient:
     def compare(
         self, title: str, top_k: int, *, threshold: float | None = None
     ) -> list[ModelSuggestion]:
-        """Suggestions of every loaded model; ``threshold`` is sent only when given (global mode)."""
+        """Suggestions of every loaded model; ``threshold`` is sent in global mode only."""
         body = _with_threshold({"title": title, "top_k": top_k}, threshold)
         return self._call("POST", "/predict/compare", body, TIMEOUT, _parse_compare)
 

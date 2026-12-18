@@ -713,7 +713,7 @@ def test_file_tab_in_global_mode_sends_the_threshold_as_a_form_field(monkeypatch
 def test_file_tab_in_calibrated_mode_sends_no_threshold(monkeypatch, reports):
     session = FakeSession.healthy()
     _with_upload(monkeypatch, FakeUpload("titles.csv", b"title\nParsing JSON\n"))
-    at = _predict_file(_app(monkeypatch, session, reports))
+    _predict_file(_app(monkeypatch, session, reports))
 
     [call] = [c for c in session.calls if c.url.endswith("/predict/file")]
     assert "threshold" not in call.data
