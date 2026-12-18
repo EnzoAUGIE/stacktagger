@@ -140,3 +140,19 @@ T00 ─▶ T01 ─▶ T02 ─┬─▶ T03 ─┬─▶ T04 (M0)
 - `deploy/render/`, `render.yaml`, encodeur ONNX et parité sur Val, mesures sous 512 Mo et 0,1 CPU, job CI `render`, ADR 0006. Dépend de T24 et T25.
 - **Critères :** voir l'issue #31.
 
+
+## Phase 7 — jeu récent, modèles v2, automatisation des tests (branche `feat/dataset-recent`)
+
+> Issues GitHub : T27 = #36, T28 = #37, T29 = #38. Ordre : T27, arrêt et validation d'Enzo, puis T28 et T29.
+
+### T27 — Jeu récent : chargement et mesure de la dérive des modèles v1 · MUST
+- Chargeur `data/recent.py` (`r-<n>`, source `recent`), addendum EDA, évaluation des 4 modèles v1 sur le jeu récent (Top-30, sans réentraînement), `reports/drift_recent.{json,md}`, proposition de X.
+- **Critères :** voir l'issue #36. Jeu ouvert une seule fois.
+
+### T28 — Modèles v2 (historique + récent), rapport v1/v2 et packaging préparé · MUST
+- Split stratifié itératif 70/15/15, modèles dans `models/v2/`, MLflow `stacktagger-v2`, `reports/v2/`, brouillon ADR 0007, ONNX/Hub/zips/Render préparés sans exécution.
+- **Critères :** voir l'issue #37. Démarre après le feu vert d'Enzo.
+
+### T29 — Automatisation des tests · MUST
+- Couverture 95 % en CI, workflow `smoke-prod`, validation des 2 CSV bruts, garde-fou de dérive, section README « Tests automatisés ».
+- **Critères :** voir l'issue #38. Démarre après le feu vert d'Enzo.

@@ -178,6 +178,8 @@ def test_report_is_complete_and_written(project):
         "generated_at",
         "split",
         "n_questions",
+        "val_composition",
+        "tag_overlap_n_questions",
         "encoder",
         "versions",
         "machine",
@@ -246,3 +248,66 @@ def test_default_encoders_are_the_local_torch_and_onnx_ones(project):
 
     write_fake_onnx_encoder(directory, onnx_file="model_int8.onnx")
     assert onnx_parity.default_encoders(project)[2].onnx_file == "model_int8.onnx"
+
+
+# --- v2 Val: mixed ids, rows without label, recent questions absent from the index --------------
+
+RECENT_LABELLED = ["r-1", "r-2", "r-3"]
+RECENT_NEGATIVES = ["r-4", "r-5", "r-6"]
+RECENT_TITLES = [f"{LABELS[i % 3]} recent {'list' if i % 2 else 'loop'} question" for i in range(3)]
+NEGATIVE_TITLES = [f"how to fix recent novel error {i}" for i in range(3)]
+
+
+@pytest.fixture
+def project_v2(project: Config) -> Config:
+    """``project`` with str ids; Val = 12 indexed questions + 6 recent ones (3 are Negatives)."""
+    paths = project.paths
+    historical = pd.read_parquet(paths.dataset)
+    historical["post_id"] = historical["post_id"].astype(str)
+    recent = pd.DataFrame(
+        {
+            "post_id": RECENT_LABELLED + RECENT_NEGATIVES,
+            "title": RECENT_TITLES + NEGATIVE_TITLES,
+            "tags": [[LABELS[i]] for i in range(3)] + [["zzz-novel"]] * 3,
+            "labels": [[LABELS[i]] for i in range(3)] + [[]] * 3,
+        }
+    )
+    pd.concat([historical, recent], ignore_index=True).to_parquet(paths.dataset)
+    val = [str(i) for i in VAL_IDS] + RECENT_LABELLED + RECENT_NEGATIVES
+    paths.splits.write_text(
+        json.dumps({"train": [str(i) for i in range(12)], "val": val, "test": []}),
+        encoding="utf-8",
+    )
+    return project
+
+
+def test_a_mixed_val_with_unindexed_and_unlabelled_questions_passes(project_v2):
+    report = _run(project_v2, int8=FakeEncoder())
+    assert report["n_questions"] == 18
+    assert report["variants"]["fp32"]["micro_f1"]["delta"] == 0.0
+    assert report["decision"]["quantize"] is True
+
+
+def test_tag_overlap_covers_exactly_the_indexed_val_questions(project_v2):
+    report = _run(project_v2)
+    assert report["tag_overlap_n_questions"] == len(VAL_IDS)
+    assert report["val_composition"] == {"n_labelled": 15, "n_without_label": 3}
+
+
+def test_a_v1_val_has_every_question_indexed_and_none_unlabelled(project):
+    report = _run(project)
+    assert report["tag_overlap_n_questions"] == report["n_questions"] == len(VAL_IDS)
+    assert report["val_composition"] == {"n_labelled": len(VAL_IDS), "n_without_label": 0}
+
+
+def test_the_micro_f1_of_the_criterion_covers_the_whole_mixed_val(project_v2):
+    report = _run(project_v2, int8=NoisyEncoder())
+    assert report["variants"]["int8"]["micro_f1"]["delta"] != 0.0
+    assert report["decision"]["selected_file"] == "model.onnx"
+
+
+def test_the_parity_criterion_is_inherited_unchanged_by_v2():
+    from tests.conftest import REPO_ROOT
+
+    cfg = load_config(REPO_ROOT / "configs" / "config_v2.yaml")
+    assert cfg.encoder.onnx.max_micro_f1_delta == 0.002

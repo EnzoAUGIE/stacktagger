@@ -74,3 +74,109 @@ Protocole : top-30, split aléatoire 80/20 (seed 42, **non stratifié**), TF-IDF
 | Latence CPU (1 titre, M-series/Linux) | ~4,7 ms |
 
 → Ordre de grandeur attendu pour la baseline propre : **micro-F1 ≈ 0,58–0,63**. DistilBERT devrait viser **+3 à +8 points**, sans garantie vu la petite taille du jeu (≈ 2 500 titres en train). Un résultat « BERT ≈ baseline » est **acceptable et à argumenter** (coût/latence vs gain).
+
+## 5. Jeu récent (stackoverflow_questions.csv)
+
+<!-- BEGIN:recent-dataset -->
+Généré par `make drift-report` depuis `reports/drift_recent.json`, ne pas éditer (mesure du 2026-12-18T09:53:24Z, commit fbe108c). Source des chiffres : `reports/drift_recent.json`.
+
+### Chiffres bruts
+
+| Indicateur | Valeur |
+|---|---|
+| Lignes de données lues | 4000 |
+| Questions retenues | 4000 |
+| Questions écartées (titre vide) | 0 |
+| BOM UTF-8 présent | oui |
+| Tags distincts | 3859 |
+| Tags distincts hors `null` | 3858 |
+| Affectations de tags | 13066 |
+| Tags par question (moyenne) | 3.27 |
+| Tags par question (répartition 0 à 5) | 0 → 0 · 1 → 0 · 2 → 1158 · 3 → 1275 · 4 → 910 · 5 → 657 |
+| Occurrences du tag `null` | 1 |
+| Tags modifiés par la normalisation | 0 |
+| Doublons de tags supprimés | 0 |
+| Titre, caractères (moyenne · médiane · min · max) | 72.2 · 69.0 · 15.0 · 150.0 |
+| Titre, mots (moyenne · médiane · min · max) | 11.4 · 11.0 · 2.0 · 30.0 |
+| Titres en double dans le jeu récent | 0 |
+| Titres communs avec le jeu historique (4609 questions) | 0 |
+| Titres communs, sans tenir compte de la casse | 0 |
+| Questions avec au moins un tag du Top-30 v1 | 2310 |
+| Questions sans aucun tag du Top-30 v1 (hors espace) | 1690 |
+| Labels du Top-30 par question étiquetée (moyenne) | 1.16 |
+| Labels du Top-30 par question étiquetée (répartition) | 1 → 1983 · 2 → 285 · 3 → 41 · 4 → 1 · 5 → 0 |
+
+### Fréquence des 30 tags dans les deux jeux
+
+Part = questions portant le tag / questions du jeu.
+
+| Tag | Historique (questions) | Historique (part) | Récent (questions) | Récent (part) | Écart (points) |
+|---|---|---|---|---|---|
+| `c#` | 505 | 11.0 % | 226 | 5.7 % | -5.3 |
+| `php` | 469 | 10.2 % | 80 | 2.0 % | -8.2 |
+| `java` | 361 | 7.8 % | 204 | 5.1 % | -2.7 |
+| `javascript` | 268 | 5.8 % | 252 | 6.3 % | +0.5 |
+| `iphone` | 248 | 5.4 % | 2 | 0.1 % | -5.3 |
+| `python` | 233 | 5.1 % | 584 | 14.6 % | +9.5 |
+| `.net` | 232 | 5.0 % | 36 | 0.9 % | -4.1 |
+| `asp.net` | 229 | 5.0 % | 14 | 0.4 % | -4.6 |
+| `jquery` | 221 | 4.8 % | 10 | 0.2 % | -4.5 |
+| `c++` | 190 | 4.1 % | 339 | 8.5 % | +4.4 |
+| `html` | 163 | 3.5 % | 157 | 3.9 % | +0.4 |
+| `mysql` | 155 | 3.4 % | 20 | 0.5 % | -2.9 |
+| `sql` | 135 | 2.9 % | 80 | 2.0 % | -0.9 |
+| `objective-c` | 119 | 2.6 % | 6 | 0.1 % | -2.4 |
+| `asp.net-mvc` | 110 | 2.4 % | 1 | 0.0 % | -2.4 |
+| `c` | 106 | 2.3 % | 175 | 4.4 % | +2.1 |
+| `ruby-on-rails` | 105 | 2.3 % | 18 | 0.4 % | -1.8 |
+| `css` | 100 | 2.2 % | 144 | 3.6 % | +1.4 |
+| `android` | 98 | 2.1 % | 169 | 4.2 % | +2.1 |
+| `sql-server` | 90 | 2.0 % | 42 | 1.1 % | -0.9 |
+| `wpf` | 86 | 1.9 % | 10 | 0.2 % | -1.6 |
+| `django` | 71 | 1.5 % | 25 | 0.6 % | -0.9 |
+| `ruby` | 68 | 1.5 % | 19 | 0.5 % | -1.0 |
+| `ajax` | 62 | 1.3 % | 5 | 0.1 % | -1.2 |
+| `vb.net` | 61 | 1.3 % | 12 | 0.3 % | -1.0 |
+| `xml` | 61 | 1.3 % | 13 | 0.3 % | -1.0 |
+| `regex` | 59 | 1.3 % | 19 | 0.5 % | -0.8 |
+| `database` | 56 | 1.2 % | 18 | 0.4 % | -0.8 |
+| `actionscript-3` | 55 | 1.2 % | 0 | 0.0 % | -1.2 |
+| `apache-flex` | 55 | 1.2 % | 0 | 0.0 % | -1.2 |
+
+### Vocabulaire
+
+#### Tags du Top-30 v1 disparus (aucune question récente)
+
+`actionscript-3`, `apache-flex`.
+
+#### Tags émergents (20 premiers, absents du jeu historique)
+
+| Tag | Questions récentes | Part sur 4000 questions |
+|---|---|---|
+| `best-practices` | 190 | 4.8 % |
+| `advice` | 116 | 2.9 % |
+| `flutter` | 75 | 1.9 % |
+| `vs-code` | 71 | 1.8 % |
+| `rust` | 64 | 1.6 % |
+| `language-lawyer` | 61 | 1.5 % |
+| `apache-iotdb` | 59 | 1.5 % |
+| `kotlin` | 59 | 1.5 % |
+| `swift` | 58 | 1.5 % |
+| `time-series` | 52 | 1.3 % |
+| `swiftui` | 51 | 1.3 % |
+| `spring-boot` | 49 | 1.2 % |
+| `typescript` | 47 | 1.2 % |
+| `python-typing` | 42 | 1.1 % |
+| `tooling-recommendation` | 42 | 1.1 % |
+| `angular` | 41 | 1.0 % |
+| `ggplot2` | 37 | 0.9 % |
+| `dolphindb` | 33 | 0.8 % |
+| `reactjs` | 33 | 0.8 % |
+| `docker` | 30 | 0.8 % |
+
+#### Top-30 du jeu récent contre Top-30 v1
+
+- Tags communs : 11.
+- Seulement dans le Top-30 récent : `best-practices`, `r`, `advice`, `ios`, `flutter`, `vs-code`, `postgresql`, `rust`, `language-lawyer`, `windows`, `apache-iotdb`, `kotlin`, `swift`, `excel`, `node.js`, `time-series`, `swiftui`, `linux`, `spring-boot`.
+- Seulement dans le Top-30 v1 : `iphone`, `.net`, `asp.net`, `jquery`, `mysql`, `objective-c`, `asp.net-mvc`, `ruby-on-rails`, `sql-server`, `wpf`, `django`, `ruby`, `ajax`, `vb.net`, `xml`, `regex`, `database`, `actionscript-3`, `apache-flex`.
+<!-- END:recent-dataset -->

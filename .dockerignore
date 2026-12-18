@@ -11,6 +11,7 @@
 !README.md
 !deploy/render/
 !reports/metrics/
+!reports/v2/metrics/
 !reports/val_metrics.json
 !reports/similarity.json
 **/__pycache__

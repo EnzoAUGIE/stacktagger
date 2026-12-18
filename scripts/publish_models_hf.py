@@ -7,6 +7,11 @@ No token is read here: ``huggingface_hub`` uses the credentials the user set up 
     uv run python scripts/publish_models_hf.py --push             # publish
     uv run python scripts/publish_models_hf.py --push --with-distilbert
 
+Generation v2 (T28) goes to the ``v2/`` folder of the same repository; dry run unless ``--push``
+(only Enzo pushes):
+
+    STACKTAGGER_CONFIG=configs/config_v2.yaml uv run python scripts/publish_models_hf.py
+
 ONNX encoder alone (T26, after ``make export-onnx``); ``--verify-revision`` only reads the Hub:
 
     uv run python scripts/publish_models_hf.py --onnx             # dry run
@@ -18,12 +23,13 @@ from __future__ import annotations
 
 import argparse
 import logging
+from pathlib import Path
 
 from stacktagger.config import Config, load_config
 from stacktagger.hub import (
     MODELS_REVISION_ENV,
     list_revision_files,
-    onnx_artifacts,
+    onnx_repo_files,
     publish_artifacts,
     publish_onnx,
 )
@@ -33,9 +39,14 @@ DEFAULT_MODELS = ["minilm_linear", "tfidf_linear", "naive"]
 logger = logging.getLogger("publish_models_hf")
 
 
+def _shown(cfg: Config, path: Path) -> str:
+    """v1 files are shown relative to ``models/``; v2 ones from the root (``models/v2/...``)."""
+    return path.relative_to(cfg.root if cfg.generation != "v1" else cfg.paths.models_dir).as_posix()
+
+
 def _verify_revision(cfg: Config, repo_id: str, revision: str) -> int:
     present = set(list_revision_files(repo_id, revision))
-    missing = [name for name in onnx_artifacts(cfg) if name not in present]
+    missing = [name for name in onnx_repo_files(cfg) if name not in present]
     for name in missing:
         logger.error("absent de la révision %s : %s", revision, name)
     if not missing:
@@ -51,7 +62,7 @@ def _publish_onnx(cfg: Config, repo_id: str, push: bool) -> int:
         "%s : %d fichiers, %.1f Mo vers %s", mode, len(outcome.files), total / 1e6, repo_id
     )
     for path in outcome.files:
-        logger.info("  %s", path.relative_to(cfg.paths.models_dir).as_posix())
+        logger.info("  %s", _shown(cfg, path))
     if outcome.commit_sha:
         logger.info("%s: %s", MODELS_REVISION_ENV, outcome.commit_sha)
         logger.info("à recopier dans render.yaml, sous la clé %s :", MODELS_REVISION_ENV)
@@ -96,7 +107,7 @@ def main(argv: list[str] | None = None) -> int:
     mode = "publié" if args.push else "essai à blanc (rien n'est envoyé)"
     logger.info("%s : %d fichiers, %.1f Mo vers %s", mode, len(files), total / 1e6, args.repo_id)
     for path in files:
-        logger.info("  %s", path.relative_to(cfg.paths.models_dir).as_posix())
+        logger.info("  %s", _shown(cfg, path))
     if args.push:
         logger.info("https://huggingface.co/%s", args.repo_id)
     return 0 if files else 1

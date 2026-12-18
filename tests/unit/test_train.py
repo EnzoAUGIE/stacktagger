@@ -174,3 +174,103 @@ def test_real_registry_declares_resume_only_for_distilbert():
         for name in ("naive", "tfidf_linear", "distilbert")
     }
     assert flags == {"naive": False, "tfidf_linear": False, "distilbert": True}
+
+
+# --- Val broken down by labelled / out-of-space questions (v2, T28) -----------------------------
+
+V1_TRAIN_META_KEYS = {
+    "model",
+    "trained_at",
+    "train_time_s",
+    "resumed",
+    "train_time_restored_s",
+    "train_device",
+    "seed",
+    "params",
+    "n_train",
+    "n_val",
+    "val",
+    "mlflow_run_id",
+}
+KEYWORD = "tests.fixtures.fake_models:KeywordModel"
+
+
+@pytest.fixture
+def v2_project(tmp_project, monkeypatch):
+    from stacktagger.data.make_dataset_v2 import build_dataset_v2
+    from tests.fixtures.v2_project import build_v2_project
+
+    cfg = build_v2_project(tmp_project, negative_keyword="string")
+    build_dataset_v2(cfg)
+    monkeypatch.setitem(registry.MODEL_REGISTRY, "naive", KEYWORD)
+    return cfg
+
+
+def test_v1_train_meta_keeps_exactly_its_keys_when_val_has_no_empty_row(project):
+    meta = train_model("naive", project)
+    assert set(meta) == V1_TRAIN_META_KEYS
+
+
+def test_mixed_val_adds_labelled_and_out_of_space_sections(v2_project):
+    import numpy as np
+
+    from stacktagger.metrics import apply_thresholds, classification_metrics, labelled_mask
+
+    meta = train_model("naive", v2_project)
+    val = load_split(v2_project, "val")
+    mask = labelled_mask(val.Y)
+    n_negatives = int((~mask).sum())
+    assert 0 < n_negatives < len(val.titles)
+
+    assert set(meta) == V1_TRAIN_META_KEYS | {"val_labelled", "val_out_of_space"}
+    assert meta["n_val"] == len(val.titles)
+    assert meta["val_labelled"]["n"] == int(mask.sum())
+
+    # Hand count: only the Negatives whose title carries the word "string" get a prediction.
+    negative_titles = [t for t, keep in zip(val.titles, mask, strict=True) if not keep]
+    flagged = sum("string" in t for t in negative_titles)
+    assert flagged > 0
+    out = meta["val_out_of_space"]
+    assert out["n_questions"] == n_negatives
+    assert out["rate_any_prediction"] == pytest.approx(flagged / n_negatives)
+    assert out["mean_predicted_labels"] == pytest.approx(flagged / n_negatives)
+    assert out["top_predicted_tags"] == [{"tag": "string", "n_questions": flagged}]
+
+    # The labelled section scores the labelled rows only; the mixed one pays the false positives.
+    model = registry.get_model_class("naive")([*val.labels], {}, 0)
+    Y_pred = apply_thresholds(model.predict_proba(val.titles), model.thresholds)
+    expected = classification_metrics(val.Y[mask], Y_pred[mask], val.labels)
+    assert meta["val_labelled"]["classification"]["micro_f1"] == pytest.approx(expected["micro_f1"])
+    assert meta["val"]["classification"]["micro_f1"] < expected["micro_f1"] or np.isclose(
+        expected["micro_f1"], 0.0
+    )
+
+
+def test_val_sections_are_written_to_train_meta_on_disk(v2_project):
+    train_model("naive", v2_project)
+    on_disk = json.loads(
+        (v2_project.paths.models_dir / "naive" / "train_meta.json").read_text(encoding="utf-8")
+    )
+    assert {"val_labelled", "val_out_of_space"} <= set(on_disk)
+
+
+def test_mlflow_receives_the_labelled_metrics_and_the_out_of_space_rate(v2_project, monkeypatch):
+    split_calls, metric_calls = {}, []
+    monkeypatch.setattr(
+        train_module, "log_split_metrics", lambda run, m, split: split_calls.update({split: m})
+    )
+    monkeypatch.setattr(train_module, "log_metrics", lambda run, m: metric_calls.append(m))
+    meta = train_model("naive", v2_project)
+    assert split_calls["val_labelled"] == meta["val_labelled"]
+    assert {
+        "val_out_of_space": {"rate": meta["val_out_of_space"]["rate_any_prediction"]}
+    } in metric_calls
+
+
+def test_v1_val_logs_no_labelled_section_to_mlflow(project, monkeypatch):
+    split_calls = {}
+    monkeypatch.setattr(
+        train_module, "log_split_metrics", lambda run, m, split: split_calls.update({split: m})
+    )
+    train_model("naive", project)
+    assert set(split_calls) == {"val"}

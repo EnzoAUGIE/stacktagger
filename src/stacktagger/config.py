@@ -43,6 +43,12 @@ class Paths(_Section):
     distilbert_experiments: Path
     distilbert_checkpoints: Path
     onnx_parity: Path
+    recent_csv: Path | None = None
+    drift_report: Path | None = None
+    drift_report_md: Path | None = None
+    eda_findings: Path | None = None
+    config_v2: Path | None = None
+    split_report: Path | None = None  # v2 split summary (T28)
 
 
 class LabelsConfig(_Section):
@@ -150,6 +156,22 @@ class EncoderConfig(_Section):
     onnx: OnnxConfig
 
 
+class DriftConfig(_Section):
+    """Drift of the v1 models on the recent dataset (T27) and its regression guard."""
+
+    n_emerging_tags: int
+    max_micro_f1_drop_points: float | None
+    guarded_generation: Literal["v1", "v2"]
+
+    @model_validator(mode="after")
+    def _check_values(self) -> DriftConfig:
+        if self.n_emerging_tags < 1:
+            raise ValueError("drift.n_emerging_tags must be >= 1")
+        if self.max_micro_f1_drop_points is not None and self.max_micro_f1_drop_points <= 0:
+            raise ValueError("drift.max_micro_f1_drop_points must be > 0")
+        return self
+
+
 class Config(_Section):
     """Whole project configuration. ``models`` sections are validated by each model."""
 
@@ -164,27 +186,75 @@ class Config(_Section):
     mlflow: MlflowConfig
     search: SearchConfig
     encoder: EncoderConfig
+    drift: DriftConfig | None = None
+    generation: Literal["v1", "v2"] = "v1"
+    base_config: Path | None = None  # absolute path of the parent config (``inherits``)
     models: dict[str, dict[str, Any]]
+
+    @model_validator(mode="after")
+    def _check_generation_directory(self) -> Config:
+        if self.generation != "v1" and self.paths.models_dir.name != self.generation:
+            raise ValueError(
+                f"paths.models_dir must be named {self.generation!r} "
+                f"(got {self.paths.models_dir.name!r}) when generation is {self.generation!r}"
+            )
+        return self
+
+
+def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
+    """Merge ``override`` into ``base``: mappings are merged, lists and scalars replaced."""
+    merged = dict(base)
+    for key, value in override.items():
+        if isinstance(value, dict) and isinstance(merged.get(key), dict):
+            merged[key] = _deep_merge(merged[key], value)
+        else:
+            merged[key] = value
+    return merged
+
+
+def _read_yaml(path: Path) -> dict[str, Any]:
+    return yaml.safe_load(path.read_text(encoding="utf-8"))
+
+
+def _read_with_inheritance(path: Path) -> tuple[dict[str, Any], Path | None]:
+    """Read ``path``; if it has ``inherits: <file>``, deep-merge it over that parent (one level)."""
+    raw = _read_yaml(path)
+    parent_name = raw.pop("inherits", None)
+    if parent_name is None:
+        return raw, None
+    parent_path = (path.parent / parent_name).resolve()
+    parent = _read_yaml(parent_path)
+    if "inherits" in parent:
+        raise ValueError(f"{parent_path} inherits too: config inheritance has one level only")
+    return _deep_merge(parent, raw), parent_path
 
 
 def load_config(path: Path | None = None) -> Config:
     """Load the config from ``path``, ``$STACKTAGGER_CONFIG`` or ``<root>/configs/config.yaml``.
 
     Relative paths are resolved against the project root, i.e. the parent of the
-    directory containing the config file. A non-empty ``$STACKTAGGER_ENCODER_BACKEND``
-    replaces ``encoder.backend``.
+    directory containing the config file. A file may declare ``inherits: <file>`` (relative to
+    its own directory): it is then deep-merged over that parent, one level only. A non-empty
+    ``$STACKTAGGER_ENCODER_BACKEND`` replaces ``encoder.backend``.
     """
     if path is None:
         env_path = os.environ.get(CONFIG_ENV_VAR)
         path = Path(env_path) if env_path else PROJECT_ROOT / DEFAULT_CONFIG_RELATIVE
     path = Path(path).resolve()
     root = path.parent.parent
-    raw: dict[str, Any] = yaml.safe_load(path.read_text(encoding="utf-8"))
+    raw, base_config = _read_with_inheritance(path)
     raw["paths"] = {key: root / value for key, value in raw["paths"].items()}
     backend = os.environ.get(ENCODER_BACKEND_ENV_VAR)
     if backend:
         raw["encoder"] = {**raw["encoder"], "backend": backend}
-    return Config(root=root, **raw)
+    return Config(root=root, base_config=base_config, **raw)
+
+
+def load_base_config(cfg: Config) -> Config:
+    """Load the parent config of ``cfg`` (the v1 config for the v2 one)."""
+    if cfg.base_config is None:
+        raise ValueError("this config has no base config (no 'inherits')")
+    return load_config(cfg.base_config)
 
 
 def set_global_seed(seed: int) -> None:

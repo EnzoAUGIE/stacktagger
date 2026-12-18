@@ -1,0 +1,41 @@
+# Config autonome (sans héritage) pour les tests du garde-fou de dérive : valeurs factices.
+seed: 1
+paths:
+  raw_csv: data/raw/posts.csv
+  dataset: data/processed/dataset.parquet
+  labels: data/processed/labels.json
+  splits: data/processed/splits.json
+  embeddings: data/processed/embeddings.npy
+  models_dir: models
+  metrics_dir: reports/metrics
+  figures_dir: reports/figures
+  comparison_report: reports/comparison.md
+  mlruns: mlruns
+  similarity_index: models/similarity_index
+  similarity_report: reports/similarity.json
+  val_metrics: reports/val_metrics.json
+  serving: configs/serving.yaml
+  error_analysis: reports/error_analysis.json
+  distilbert_experiments: reports/distilbert_experiments.json
+  distilbert_checkpoints: models/distilbert/checkpoints
+  onnx_parity: reports/onnx_parity.json
+  drift_report: reports/drift_recent.json
+  config_v2: configs/config_v2.yaml
+labels: {top_k: 3}
+split: {train: 0.7, val: 0.15, test: 0.15}
+thresholds: {grid_start: 0.05, grid_stop: 0.95, grid_step: 0.01, default: 0.5}
+evaluation:
+  split: test
+  bootstrap: {n_resamples: 10, confidence: 0.95}
+  latency: {n_warmup: 1, n_runs: 1, batch_size: 1}
+regression: {min_val_micro_f1: 0.5}
+mlflow: {enabled: false, experiment: fixture}
+search: {k: 1}
+encoder:
+  backend: onnx
+  onnx: {file: model.onnx, opset: 17, intra_op_threads: 1, max_batch_tokens: 8, cpu_mem_arena: false, max_micro_f1_delta: 0.002}
+drift:
+  n_emerging_tags: 1
+  max_micro_f1_drop_points: 4
+  guarded_generation: v1
+models: {}

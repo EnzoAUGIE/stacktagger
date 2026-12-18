@@ -206,3 +206,48 @@ def test_committed_val_metrics_covers_the_four_models():
     assert set(summary["models"]) == {"naive", "tfidf_linear", "minilm_linear", "distilbert"}
     assert summary["models"]["distilbert"]["seeds"] is not None
     assert all("per_tag_f1" not in entry["classification"] for entry in summary["models"].values())
+
+
+# --- Val broken down by labelled / out-of-space questions (v2, T28) -----------------------------
+
+VAL_LABELLED = {
+    "n": 1100,
+    "classification": {
+        "micro_f1": 0.6234567890123456,
+        "macro_f1": 0.5,
+        "samples_f1": 0.6,
+        "hamming_loss": 0.03,
+        "per_tag_f1": {"python": 0.7},
+    },
+    "ranking": {"precision_at_1": 0.66, "precision_at_3": 0.31, "recall_at_3": 0.71, "lrap": 0.7},
+}
+VAL_OUT_OF_SPACE = {
+    "n_questions": 253,
+    "rate_any_prediction": 0.1234567890123,
+    "mean_predicted_labels": 0.15,
+    "top_predicted_tags": [{"tag": "python", "n_questions": 12}],
+}
+
+
+def test_labelled_and_out_of_space_sections_are_copied_without_per_tag_f1(tmp_path):
+    meta = {**TRAIN_META, "val_labelled": VAL_LABELLED, "val_out_of_space": VAL_OUT_OF_SPACE}
+    _write_model(tmp_path, "tfidf_linear", meta)
+
+    entry = collect_val_metrics(tmp_path)["tfidf_linear"]
+
+    expected = {**VAL_LABELLED, "classification": dict(VAL_LABELLED["classification"])}
+    del expected["classification"]["per_tag_f1"]
+    assert entry["val_labelled"] == expected
+    assert entry["val_out_of_space"] == VAL_OUT_OF_SPACE
+
+
+def test_v1_entries_keep_their_schema_without_the_new_sections(tmp_path):
+    _write_model(tmp_path, "tfidf_linear", TRAIN_META)
+    entry = collect_val_metrics(tmp_path)["tfidf_linear"]
+    assert "val_labelled" not in entry and "val_out_of_space" not in entry
+
+
+def test_the_v2_subdirectory_of_models_is_not_taken_for_a_model(tmp_path):
+    _write_model(tmp_path, "naive", TRAIN_META)
+    _write_model(tmp_path / "v2", "naive", TRAIN_META)
+    assert list(collect_val_metrics(tmp_path)) == ["naive"]

@@ -19,6 +19,11 @@ paths:
   distilbert_experiments: reports/distilbert_experiments.json  # configs DistilBERT de l'issue #8 (T15)
   distilbert_checkpoints: models/distilbert/checkpoints        # checkpoints last/best, seed-<n>/ (T21, gitignoré)
   onnx_parity: reports/onnx_parity.json                        # parité ONNX / torch sur Val (T26)
+  recent_csv: data/raw/stackoverflow_questions.csv             # jeu récent (lecture seule, T27)
+  drift_report: reports/drift_recent.json                      # dérive v1 sur le jeu récent (ouverture unique)
+  drift_report_md: reports/drift_recent.md                     # rendu de drift_report (make drift-report)
+  eda_findings: docs/EDA_FINDINGS.md                           # bloc « recent-dataset » généré
+  config_v2: configs/config_v2.yaml                            # config de la génération v2 (lue par le garde-fou de dérive)
 
 labels:
   top_k: 30
@@ -43,6 +48,11 @@ evaluation:
     n_warmup: 5
     n_runs: 100
     batch_size: 32
+
+drift:
+  n_emerging_tags: 20                # tags émergents listés (hors Top-30 v1, absents du jeu historique)
+  max_micro_f1_drop_points: 5        # X, en points de micro-F1 (v2 : recalculé sur les IC95 v2, ADR 0007 ; v1 : 4)
+  guarded_generation: v2             # v1 | v2 : génération servie, gardée par le test de dérive (ADR 0007)
 
 regression:
   min_val_micro_f1: 0.58            # seuil de non-régression de M1 (test @slow, T13)

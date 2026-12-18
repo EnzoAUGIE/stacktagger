@@ -1,0 +1,38 @@
+diff --git a/deploy/render/api.Dockerfile b/deploy/render/api.Dockerfile
+index 3ba683b..2c4b9ec 100644
+--- a/deploy/render/api.Dockerfile
++++ b/deploy/render/api.Dockerfile
+@@ -53,6 +53,7 @@ COPY --chown=10001:10001 configs/ ./configs/
+ COPY --chown=10001:10001 deploy/render/serving.yaml ./configs/serving.yaml
+ # Métriques lues par GET /models.
+ COPY --chown=10001:10001 reports/metrics/ ./reports/metrics/
++COPY --chown=10001:10001 reports/v2/metrics/ ./reports/v2/metrics/
+ 
+ # Pas de HF_HUB_OFFLINE (téléchargement au démarrage) ni de révision par défaut (render.yaml).
+ # STACKTAGGER_MODELS_REPO="" saute le téléchargement (modèles montés dans /app/models).
+diff --git a/render.yaml b/render.yaml
+index 1aeb3d4..d85f064 100644
+--- a/render.yaml
++++ b/render.yaml
+@@ -17,9 +17,12 @@ services:
+         - configs/**
+         - deploy/render/**
+         - reports/metrics/**
++        - reports/v2/metrics/**
+         - pyproject.toml
+         - uv.lock
+     envVars:
++      - key: STACKTAGGER_CONFIG
++        value: /app/configs/config_v2.yaml
+       - key: STACKTAGGER_MODELS_REPO
+         value: EnzoAUGIE/stacktagger-models
+       # tfidf_linear n'est pas servi (mémoire du plan Free, ADR 0006). "1" le réactive.
+@@ -29,7 +32,7 @@ services:
+       # « publish_models_hf.py --onnx --push » : celle-ci n'a pas l'encodeur ONNX, le
+       # déploiement échouera (démarrage refusé).
+       - key: STACKTAGGER_MODELS_REVISION
+-        value: c87db6843370fe1bf95efacd31d0d025088bb3a4
++        value: "<SHA_V2 affiché par publish_models_hf.py --onnx --push>"
+   - type: web
+     name: stacktagger-ui
+     runtime: docker

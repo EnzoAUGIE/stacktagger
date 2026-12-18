@@ -1,0 +1,237 @@
+{
+  "schema_version": 1,
+  "model": "minilm_linear",
+  "split": "test_recent",
+  "generated_at": "2026-12-18T11:43:47Z",
+  "git_commit": "d02820f",
+  "n_samples": 348,
+  "labels": [
+    "c#",
+    "php",
+    "java",
+    "javascript",
+    "iphone",
+    "python",
+    ".net",
+    "asp.net",
+    "jquery",
+    "c++",
+    "html",
+    "mysql",
+    "sql",
+    "objective-c",
+    "asp.net-mvc",
+    "c",
+    "ruby-on-rails",
+    "css",
+    "android",
+    "sql-server",
+    "wpf",
+    "django",
+    "ruby",
+    "ajax",
+    "vb.net",
+    "xml",
+    "regex",
+    "database",
+    "actionscript-3",
+    "apache-flex"
+  ],
+  "classification": {
+    "micro_f1": 0.5314136125654451,
+    "macro_f1": 0.4400963247160751,
+    "samples_f1": 0.4485632183908046,
+    "hamming_loss": 0.0342911877394636,
+    "per_tag_f1": {
+      "c#": 0.5555555555555556,
+      "php": 0.631578947368421,
+      "java": 0.6031746031746031,
+      "javascript": 0.53125,
+      "iphone": 0.2,
+      "python": 0.6201550387596899,
+      ".net": 0.24242424242424243,
+      "asp.net": 0.0,
+      "jquery": 0.1,
+      "c++": 0.6355140186915887,
+      "html": 0.42857142857142855,
+      "mysql": 0.5714285714285714,
+      "sql": 0.6896551724137931,
+      "objective-c": 1.0,
+      "asp.net-mvc": 0.0,
+      "c": 0.3902439024390244,
+      "ruby-on-rails": 0.36363636363636365,
+      "css": 0.5555555555555556,
+      "android": 0.6341463414634146,
+      "sql-server": 0.25,
+      "wpf": 0.4,
+      "django": 0.4,
+      "ruby": 0.8,
+      "ajax": 1.0,
+      "vb.net": 0.0,
+      "xml": 0.8,
+      "regex": 0.8,
+      "database": 0.0,
+      "actionscript-3": 0.0,
+      "apache-flex": 0.0
+    }
+  },
+  "ranking": {
+    "precision_at_1": 0.5833333333333334,
+    "precision_at_3": 0.289272030651341,
+    "recall_at_3": 0.7404214559386972,
+    "lrap": 0.6838543981452597
+  },
+  "robustness": {
+    "micro_f1_ci95": [
+      0.48852745840177103,
+      0.5721872378276207
+    ],
+    "n_resamples": 1000,
+    "confidence": 0.95
+  },
+  "ops": {
+    "latency_ms": {
+      "single": {
+        "p50": 5.6905414967332035,
+        "p95": 5.886351798471878
+      },
+      "batch_32": {
+        "p50": 39.4383540005947,
+        "p95": 42.440547599835554
+      }
+    },
+    "latency_device": "cpu",
+    "model_size_mb": 205.142567,
+    "train_time_s": 0.46941154100204585,
+    "train_device": "mps:0"
+  },
+  "thresholds": {
+    "c#": 0.65,
+    "php": 0.68,
+    "java": 0.59,
+    "javascript": 0.65,
+    "iphone": 0.73,
+    "python": 0.8,
+    ".net": 0.61,
+    "asp.net": 0.78,
+    "jquery": 0.6,
+    "c++": 0.7,
+    "html": 0.73,
+    "mysql": 0.79,
+    "sql": 0.51,
+    "objective-c": 0.91,
+    "asp.net-mvc": 0.84,
+    "c": 0.8,
+    "ruby-on-rails": 0.53,
+    "css": 0.67,
+    "android": 0.8,
+    "sql-server": 0.72,
+    "wpf": 0.79,
+    "django": 0.84,
+    "ruby": 0.85,
+    "ajax": 0.85,
+    "vb.net": 0.84,
+    "xml": 0.6,
+    "regex": 0.87,
+    "database": 0.88,
+    "actionscript-3": 0.73,
+    "apache-flex": 0.65
+  },
+  "mlflow_run_id": "a3ada1ac0ecc4b22a373c0752369dbc5",
+  "extra": {
+    "generation": "v1",
+    "test_part": "labelled",
+    "test_composition": {
+      "n_labelled": 348,
+      "n_negative": 254
+    },
+    "macro_f1_present_labels": 0.4889959163511946,
+    "n_present_labels": 27,
+    "per_tag_support": {
+      "c#": 34,
+      "php": 12,
+      "java": 31,
+      "javascript": 38,
+      "iphone": 1,
+      "python": 88,
+      ".net": 6,
+      "asp.net": 2,
+      "jquery": 2,
+      "c++": 51,
+      "html": 24,
+      "mysql": 3,
+      "sql": 12,
+      "objective-c": 1,
+      "asp.net-mvc": 0,
+      "c": 27,
+      "ruby-on-rails": 3,
+      "css": 22,
+      "android": 26,
+      "sql-server": 7,
+      "wpf": 2,
+      "django": 4,
+      "ruby": 3,
+      "ajax": 1,
+      "vb.net": 2,
+      "xml": 2,
+      "regex": 3,
+      "database": 3,
+      "actionscript-3": 0,
+      "apache-flex": 0
+    },
+    "out_of_space_test": {
+      "n_questions": 254,
+      "rate_any_prediction": 0.4015748031496063,
+      "mean_predicted_labels": 0.5393700787401575,
+      "top_predicted_tags": [
+        {
+          "tag": ".net",
+          "n_questions": 20
+        },
+        {
+          "tag": "java",
+          "n_questions": 17
+        },
+        {
+          "tag": "iphone",
+          "n_questions": 16
+        },
+        {
+          "tag": "sql",
+          "n_questions": 15
+        },
+        {
+          "tag": "c++",
+          "n_questions": 14
+        },
+        {
+          "tag": "c#",
+          "n_questions": 11
+        },
+        {
+          "tag": "php",
+          "n_questions": 7
+        },
+        {
+          "tag": "python",
+          "n_questions": 6
+        },
+        {
+          "tag": "javascript",
+          "n_questions": 5
+        },
+        {
+          "tag": "ruby-on-rails",
+          "n_questions": 4
+        }
+      ],
+      "rate_ci95": [
+        0.3425196850393701,
+        0.46062992125984253
+      ],
+      "n_resamples": 1000,
+      "confidence": 0.95
+    },
+    "out_of_space_post_ids_sha256": "2f8e3eec20efc57d2043bb1ca02ef433e5c9bbb50b92732400540854f7b42dea"
+  }
+}

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from collections import Counter
+from typing import Any
+
 import numpy as np
 from sklearn.metrics import (
     f1_score,
@@ -10,6 +13,8 @@ from sklearn.metrics import (
 )
 
 from stacktagger.config import Config
+
+_TOP_PREDICTED = 10  # labels listed in the out-of-space summary
 
 
 def apply_thresholds(scores: np.ndarray, thresholds: np.ndarray) -> np.ndarray:
@@ -137,4 +142,44 @@ def bootstrap_ci(
     f1 = np.where(denom > 0, 2 * tp_s / np.maximum(denom, 1), 0.0)
     alpha = (1.0 - confidence) / 2.0
     low, high = np.quantile(f1, [alpha, 1.0 - alpha])
+    return float(low), float(high)
+
+
+def labelled_mask(Y: np.ndarray) -> np.ndarray:
+    """``(n,)`` boolean mask of the questions that have at least one label."""
+    return np.asarray(Y).sum(axis=1) > 0
+
+
+def out_of_space_metrics(Y_pred: np.ndarray, labels: list[str]) -> dict[str, Any]:
+    """What a model predicts on out-of-space questions (those without any label of the space).
+
+    Every prediction is a false positive. ``rate_any_prediction`` is the share of questions with
+    at least one label above its threshold; the rates are ``None`` without question.
+    """
+    Y_pred = np.asarray(Y_pred)
+    n = int(len(Y_pred))
+    predicted = Counter(
+        {tag: int(count) for tag, count in zip(labels, Y_pred.sum(axis=0), strict=True) if count}
+    )
+    ranked = sorted(predicted.items(), key=lambda item: (-item[1], item[0]))[:_TOP_PREDICTED]
+    return {
+        "n_questions": n,
+        "rate_any_prediction": float((Y_pred.sum(axis=1) > 0).mean()) if n else None,
+        "mean_predicted_labels": float(Y_pred.sum(axis=1).mean()) if n else None,
+        "top_predicted_tags": [{"tag": tag, "n_questions": count} for tag, count in ranked],
+    }
+
+
+def bootstrap_rate_ci(
+    flags: np.ndarray, n_resamples: int, confidence: float, seed: int
+) -> tuple[float, float]:
+    """Percentile bootstrap CI of a proportion, resampling questions with replacement."""
+    flags = np.asarray(flags).astype(float)
+    if len(flags) == 0:
+        raise ValueError("bootstrap_rate_ci needs at least one question")
+    rng = np.random.default_rng(seed)
+    idx = rng.integers(0, len(flags), size=(n_resamples, len(flags)))
+    rates = flags[idx].mean(axis=1)
+    alpha = (1.0 - confidence) / 2.0
+    low, high = np.quantile(rates, [alpha, 1.0 - alpha])
     return float(low), float(high)

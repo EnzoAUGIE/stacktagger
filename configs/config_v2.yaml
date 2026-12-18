@@ -1,0 +1,34 @@
+# Génération v2 (T28) : hérite de config.yaml, ne redéfinit que les chemins de sortie, l'expérience
+# MLflow et les deux grilles de recherche, réduites au candidat retenu en v1.
+# Chemins relatifs à la racine du projet (parent du dossier de ce fichier).
+inherits: config.yaml
+
+generation: v2
+
+paths:
+  dataset: data/processed/v2/dataset.parquet
+  labels: data/processed/v2/labels.json            # copie octet pour octet du labels.json v1 (Top-30 inchangé)
+  splits: data/processed/v2/splits.json
+  embeddings: data/processed/v2/embeddings.npy
+  models_dir: models/v2
+  metrics_dir: reports/v2/metrics
+  figures_dir: reports/v2/figures
+  comparison_report: reports/v2/comparison.md
+  val_metrics: reports/v2/val_metrics.json
+  similarity_index: models/v2/similarity_index     # COPIE de l'index v1 (make index-v2) ; jamais reconstruit
+  similarity_report: reports/v2/similarity.json    # jamais écrit : make index n'est pas lancé en v2
+  distilbert_checkpoints: models/v2/distilbert/checkpoints
+  onnx_parity: reports/v2/onnx_parity.json
+  split_report: reports/v2/split_v2.json
+
+mlflow:
+  experiment: stacktagger-v2
+
+models:
+  tfidf_linear:
+    search:                                        # candidat retenu en v1 (models/tfidf_linear/search_results.json#best)
+      classifiers: [linear_svc_calibrated]
+      C: [1.0]
+  minilm_linear:
+    search:                                        # candidat retenu en v1 (models/minilm_linear/minilm.json#best)
+      C: [0.3]

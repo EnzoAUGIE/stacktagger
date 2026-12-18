@@ -1,0 +1,31 @@
+name: smoke-prod
+
+on:
+  schedule:
+    - cron: "17 3 * * *"  # chaque nuit, 03:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: smoke-prod
+  cancel-in-progress: false
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: /health (réveil de Render) puis /predict sur un titre connu
+        env:
+          PYTHONPATH: src
+        run: >-
+          python3 -m stacktagger.smoke_prod
+          --base-url https://stacktagger-api.onrender.com
+          --title "How do I merge two dictionaries in Python?"
+          --expect-tag python
+          --wake-budget 180

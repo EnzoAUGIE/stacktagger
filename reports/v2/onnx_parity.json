@@ -1,0 +1,69 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-12-18T12:24:22Z",
+  "split": "val",
+  "n_questions": 1132,
+  "val_composition": {
+    "n_labelled": 879,
+    "n_without_label": 253
+  },
+  "tag_overlap_n_questions": 530,
+  "encoder": {
+    "name": "sentence-transformers/all-MiniLM-L6-v2",
+    "batch_size": 64,
+    "normalize_embeddings": true,
+    "onnx_intra_op_threads": 1
+  },
+  "versions": {
+    "onnxruntime": "1.32.0",
+    "torch": "2.15.0",
+    "transformers": "4.57.6",
+    "sentence-transformers": "5.7.0",
+    "tokenizers": "0.22.2"
+  },
+  "machine": {
+    "platform": "macOS-27.0.1-arm64-arm-64bit",
+    "arch": "arm64",
+    "python": "3.11.16",
+    "cpu_count": 8
+  },
+  "criterion": {
+    "metric": "micro_f1",
+    "max_delta": 0.002
+  },
+  "reference": {
+    "train_meta_val_micro_f1": 0.603956043956044
+  },
+  "variants": {
+    "fp32": {
+      "file": "model.onnx",
+      "embeddings": {
+        "max_abs_diff": 2.6263296604156494e-07,
+        "min_cosine": 0.9999998807907104,
+        "mean_cosine": 1.0
+      },
+      "micro_f1": {
+        "torch": 0.603956043956044,
+        "onnx": 0.603956043956044,
+        "delta": 0.0
+      },
+      "identical_prediction_rate": 1.0,
+      "tag_overlap_at_5": {
+        "torch": 0.6128301886792452,
+        "onnx": 0.6128301886792452,
+        "delta": 0.0,
+        "neighbour_agreement": 1.0
+      },
+      "encode_latency_ms": {
+        "torch": 3.737457998795435,
+        "onnx": 3.9582915014761966
+      }
+    },
+    "int8": null
+  },
+  "decision": {
+    "quantize": false,
+    "selected_file": "model.onnx",
+    "reason": "no int8 graph exported"
+  }
+}

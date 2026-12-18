@@ -91,6 +91,37 @@ curl -X POST http://localhost:8000/predict/file \
 
 La réponse (`model`, `n_titles`, `predictions: [{index, title, tags}]`, `latency_ms`) donne à chaque titre la même Suggestion qu'avec `/predict`. Erreurs : 413 (fichier, corps ou lot trop gros), 415 (extension ou type de contenu non pris en charge), 422 (fichier vide, encodage, titre hors de 3 à 300 caractères...), 404 et 503 comme `/predict`. Les logs n'écrivent jamais de titre ni de nom de fichier. Détails : [`docs/architecture.md`](docs/architecture.md) §12.
 
+## Tests automatisés
+
+[![smoke-prod](https://github.com/EnzoAUGIE/stacktagger/actions/workflows/smoke-prod.yml/badge.svg)](https://github.com/EnzoAUGIE/stacktagger/actions/workflows/smoke-prod.yml)
+[![drift-watch](https://github.com/EnzoAUGIE/stacktagger/actions/workflows/drift-watch.yml/badge.svg)](https://github.com/EnzoAUGIE/stacktagger/actions/workflows/drift-watch.yml)
+
+**Tests locaux.** `make test` lance les tests rapides, `make test-slow` ceux qui exigent les vraies données ou les vrais modèles (marqueur `slow`, exclus par défaut), `make cov` mesure la couverture avec un seuil de 95 % (`fail_under` dans `pyproject.toml`) et `make lint` enchaîne `ruff check` et `ruff format --check`. Le marqueur `regression` désigne la non-régression de M1 (TF-IDF), rejouée en CI.
+
+**CI (`.github/workflows/ci.yml`).** Elle compte 5 jobs, sur chaque `push` et chaque pull request :
+
+| Job | Ce qu'il garantit |
+|---|---|
+| `lint` | `ruff check` et `ruff format --check` passent. |
+| `test` | La suite rapide passe avec une couverture d'au moins 95 % (`--cov-fail-under=95`), sans l'extra `dl` : les modèles lourds sont remplacés par des modèles factices (`tests/fixtures/`). |
+| `regression` | M1 (TF-IDF) garde un micro-F1 Val au moins égal au seuil `regression.min_val_micro_f1`, sur un Split reconstruit depuis `data/raw`, hors ligne. |
+| `docker` | Les images API et démo se construisent, tournent sans root, et l'API démarre sans modèles en Mode dégradé et s'arrête proprement. |
+| `render` | Les images Render se construisent sans torch, refusent un démarrage strict sans modèles et servent `/predict` avec des modèles factices, sans réseau. |
+
+Les actions sont épinglées par SHA et le jeton du workflow est en lecture seule. La CI teste le code, jamais l'état des rapports de dérive.
+
+**Protection de `main`.** Lue en lecture seule avec `gh api repos/EnzoAUGIE/stacktagger/branches/main/protection` : les checks requis sont `lint`, `test`, `regression`, `docker` et `render`, avec une branche à jour exigée. `smoke-prod` et `drift-watch` n'en font pas partie, volontairement : un site distant en veille ou une dérive ne doivent pas bloquer une pull request.
+
+**SonarCloud.** L'analyse automatique du dépôt porte sur la fiabilité et la sécurité du code, avec un Quality Gate. Elle n'est pas un check requis de `main` ; son statut se lit sur la pull request. Le paramétrage exact du Quality Gate est à confirmer par Enzo.
+
+**`smoke-prod`.** Chaque nuit (03:17 UTC) et à la demande, le workflow `.github/workflows/smoke-prod.yml` interroge l'API déployée sur Render. Il attend que `/health` réponde `ok` pendant 180 s au plus (le plan Free met le service en veille), puis envoie un `POST /predict` avec un titre connu. Il échoue si le modèle par défaut n'est pas chargé, si la réponse n'a pas la forme attendue (5 tags, scores entre 0 et 1 triés par ordre décroissant, modèle servi égal au modèle par défaut) ou si le tag attendu n'est pas dans les 3 premiers. Il n'utilise aucun secret et n'a que la permission de lire le dépôt. Le code est dans `src/stacktagger/smoke_prod.py`, sans dépendance hors bibliothèque standard.
+
+**Déploiement.** Render ne déploie un commit de `main` qu'une fois ses checks GitHub verts (`autoDeployTrigger: checksPass` dans `render.yaml`) : un commit qui casse la CI n'atteint pas la production.
+
+**Validation des données.** `tests/unit/test_raw_data_validation.py` contrôle en lecture seule les deux CSV de `data/raw` : encodage, séparateur, colonnes, tags non vides et normalisés, tag `null` conservé comme chaîne, et empreinte sha256 de chaque fichier pour détecter toute modification. Chaque assertion énonce un fait vérifié sur le fichier réel.
+
+**Surveillance de dérive (`drift-watch`).** Chaque nuit (03:43 UTC) et à la demande, le workflow `.github/workflows/drift-watch.yml` compare le micro-F1 du modèle servi sur le jeu récent à sa référence sur le Test. Il ne réévalue rien : il lit seulement `reports/drift_recent.json` et `reports/metrics/` (en v2 : `reports/v2/metrics/<m>.json` et `<m>_test_v1.json`). Le seuil X (baisse maximale en points de micro-F1) vient de `configs/config.yaml` (`drift.max_micro_f1_drop_points`), jamais du rapport contrôlé, et `drift.guarded_generation` choisit la génération gardée (`v1` ou `v2`). Le workflow n'est déclenché ni par un `push` ni par une pull request : il ne bloque aucune PR et ne tourne sur la branche par défaut qu'après le merge. Son résultat se lit de trois façons : le badge ci-dessus, l'annotation en tête de l'exécution et le tableau du résumé du job. Il est rouge tant que la baisse du modèle servi dépasse X : c'est le signal voulu, pas une panne. Les chiffres sont dans `reports/drift_recent.md`. En local, `uv run python -m stacktagger.drift_guard` affiche le même verdict (code de sortie 0 dans la tolérance, 1 en dérive, 2 en cas de configuration ou de rapport invalide) ; la cible `make drift-guard` lance la même commande.
+
 ## Architecture
 
 ```mermaid
@@ -119,7 +150,12 @@ La CI lance cinq jobs à chaque push : `lint` (ruff check et format), `test` (py
 
 ## Données
 
-Un extrait de questions Stack Overflow de 2009 : le **titre** de chaque question et ses tags (`data/raw/stackoverflow_posts.csv`, versionné). Chiffres de l'EDA ([`docs/EDA_FINDINGS.md`](docs/EDA_FINDINGS.md), reproduits par [`notebooks/01_eda.ipynb`](notebooks/01_eda.ipynb)) :
+Deux sources, toutes deux en lecture seule dans `data/raw/` et versionnées :
+
+- le **jeu historique**, un extrait de questions Stack Overflow de 2009 (`stackoverflow_posts.csv`) : le **titre** de chaque question et ses tags ;
+- le **jeu récent**, 4 000 questions récentes (`stackoverflow_questions.csv`), utilisé pour mesurer la dérive (ci-dessous) et pour entraîner la génération v2.
+
+Chiffres de l'EDA historique ([`docs/EDA_FINDINGS.md`](docs/EDA_FINDINGS.md), reproduits par [`notebooks/01_eda.ipynb`](notebooks/01_eda.ipynb)) :
 
 <!-- source: docs/EDA_FINDINGS.md#1, #2, #3 -->
 - 9 999 lignes au format long (une ligne par couple question-tag), soit **4 609 questions**.
@@ -132,6 +168,16 @@ Un extrait de questions Stack Overflow de 2009 : le **titre** de chaque question
 | Fréquence des tags | Couverture selon le Top-K | Co-occurrences |
 |---|---|---|
 | ![Fréquence des tags](reports/figures/eda_tag_frequency.png) | ![Couverture selon le Top-K](reports/figures/eda_topk_coverage.png) | ![Co-occurrences des tags](reports/figures/eda_cooccurrence_heatmap.png) |
+
+### Jeu récent, négatifs et dérive
+
+<!-- source: reports/drift_recent.json#dataset, #models, #recent_top30_overlap -->
+- Le jeu récent compte 4 000 questions et 3 859 tags distincts (3,27 tags par question en moyenne), sans aucun titre commun avec le jeu historique. L'espace de labels reste le **Top-30** historique : 2 310 questions portent au moins un de ces labels (1,16 label par question), 1 690 n'en portent aucun.
+- **Dérive mesurée sans réentraînement** (`make drift`, ouverture unique du jeu récent, `reports/drift_recent.json`, `reports/drift_recent.md`) : sur les 2 310 questions étiquetées, le micro-F1 du modèle recommandé `minilm_linear` passe de 0.616 sur le Test historique à 0.529 (IC95 [0.513, 0.545]), soit une baisse de 8,72 points. Les trois autres modèles baissent de 17,3 à 21,5 points (`naive` 18,1 ; `tfidf_linear` 21,5 ; `distilbert` 17,3). Détail par modèle et par tag dans le rapport.
+- Cette baisse va de pair avec un net changement de la distribution des tags (cause non isolée par une mesure) : seuls 11 tags du Top-30 historique restent dans le Top-30 du jeu récent, `actionscript-3` et `apache-flex` ont disparu, et des tags absents de l'espace de labels émergent (`best-practices`, `advice`, `flutter`, `vs-code`, `rust`…).
+- **Négatifs.** Les 1 690 questions récentes sans label du Top-30 sont intégrées au split v2 comme exemples négatifs (ensemble de labels vide), pour apprendre aux modèles qu'une question hors vocabulaire n'appelle parfois aucun tag. Sur ces questions, v1 prédit au moins un tag pour 44,7 % d'entre elles avec `minilm_linear` (taux de faux positifs hors vocabulaire, mesuré sur l'ensemble du jeu récent).
+- **Split v2** (`reports/v2/split_v2.json`, seed 42, 70/15/15) : les questions étiquetées gardent le split stratifié, les négatifs sont répartis séparément au hasard. Le Train v2 compte 2 504 questions historiques, 1 613 récentes étiquetées et 1 183 négatifs ; la Val v2, 530, 349 et 253 ; le Test v2, uniquement du récent : 348 étiquetées et 254 négatifs (602 questions).
+- Le **garde-fou de dérive** (`make drift-guard`, surveillance nocturne `drift-watch`) compare cette baisse au seuil X de `configs/config.yaml`, voir « Tests automatisés ». Le notebook [`notebooks/03_drift.ipynb`](notebooks/03_drift.ipynb) relit le rapport sans rien réévaluer (`make drift-notebook`). Résultats de la génération v2 : `reports/v2/comparison.md` ; décision à prendre dans l'[ADR 0007](docs/adr/0007-generation-v2-jeu-recent.md).
 
 ## Les 4 modèles
 
