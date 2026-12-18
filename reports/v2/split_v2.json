@@ -1,0 +1,126 @@
+{
+  "composition": {
+    "test": {
+      "historical": 0,
+      "recent_labelled": 348,
+      "recent_negative": 254
+    },
+    "train": {
+      "historical": 2504,
+      "recent_labelled": 1613,
+      "recent_negative": 1183
+    },
+    "val": {
+      "historical": 530,
+      "recent_labelled": 349,
+      "recent_negative": 253
+    }
+  },
+  "methods": {
+    "historical": "split v1 (data/processed/splits.json), inchang\u00e9",
+    "recent_labelled": "stratified_split (stratification it\u00e9rative multi-label, 2 \u00e9tapes, seed)",
+    "recent_negative": "random_split (ShuffleSplit en 2 \u00e9tapes, seed), s\u00e9par\u00e9 du split stratifi\u00e9 des \u00e9tiquet\u00e9es"
+  },
+  "ratios": {
+    "test": 0.15,
+    "train": 0.7,
+    "val": 0.15
+  },
+  "seed": 42,
+  "sha256": {
+    "test": {
+      "historical": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "recent_labelled": "862cf72039aa71d95f4ecadd430a9ce34b8a6c4c8c4f3c1e2ff358cd3fbf5324",
+      "recent_negative": "2f8e3eec20efc57d2043bb1ca02ef433e5c9bbb50b92732400540854f7b42dea"
+    },
+    "train": {
+      "historical": "440e7cbf830b03db2661f191c6e9cd50f982d1e38b285f982df308799f62fb4b",
+      "recent_labelled": "e3f4f2da7ff544c910da57e8e885790443dfd7a7a5fa20f3087bfb95e631fcdd",
+      "recent_negative": "5f23d8467c1a45518edba6ff04c1ed65aa77083ebb861db34fb9c7ffacf41836"
+    },
+    "val": {
+      "historical": "1199fe058734dd9afcc8230e076016b086669ca84a25f3c1ba34da0fcf4cbb89",
+      "recent_labelled": "e1d68f84d836164aa93499bcf0056daf78c25b3c94f77044e3b5c898655abe3a",
+      "recent_negative": "a6da438b73265701e51a1d9d1fdbb5f29aab7c510553d0993ddde1e37d225fe2"
+    }
+  },
+  "test": {
+    "n_labels_present": 27,
+    "n_questions": 602
+  },
+  "totals": {
+    "historical": 3034,
+    "recent_labelled": 2310,
+    "recent_negative": 1690
+  },
+  "train": {
+    "label_counts": {
+      ".net": 187,
+      "actionscript-3": 38,
+      "ajax": 47,
+      "android": 187,
+      "apache-flex": 38,
+      "asp.net": 170,
+      "asp.net-mvc": 78,
+      "c": 196,
+      "c#": 511,
+      "c++": 370,
+      "css": 171,
+      "database": 52,
+      "django": 68,
+      "html": 224,
+      "iphone": 175,
+      "java": 396,
+      "javascript": 364,
+      "jquery": 162,
+      "mysql": 122,
+      "objective-c": 87,
+      "php": 384,
+      "python": 572,
+      "regex": 54,
+      "ruby": 61,
+      "ruby-on-rails": 86,
+      "sql": 150,
+      "sql-server": 92,
+      "vb.net": 51,
+      "wpf": 67,
+      "xml": 52
+    },
+    "n_questions": 5300
+  },
+  "val": {
+    "label_counts": {
+      ".net": 40,
+      "actionscript-3": 8,
+      "ajax": 9,
+      "android": 39,
+      "apache-flex": 8,
+      "asp.net": 36,
+      "asp.net-mvc": 16,
+      "c": 42,
+      "c#": 110,
+      "c++": 79,
+      "css": 36,
+      "database": 10,
+      "django": 13,
+      "html": 47,
+      "iphone": 37,
+      "java": 84,
+      "javascript": 78,
+      "jquery": 34,
+      "mysql": 26,
+      "objective-c": 19,
+      "php": 82,
+      "python": 122,
+      "regex": 12,
+      "ruby": 13,
+      "ruby-on-rails": 18,
+      "sql": 32,
+      "sql-server": 19,
+      "vb.net": 11,
+      "wpf": 14,
+      "xml": 11
+    },
+    "n_questions": 1132
+  }
+}
