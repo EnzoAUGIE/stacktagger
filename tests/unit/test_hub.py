@@ -239,3 +239,137 @@ def test_list_revision_files_is_a_read_only_listing():
     api = Api()
     assert list_revision_files("o/m", "abc", api=api) == ["a", "b"]
     assert api.kwargs == {"repo_id": "o/m", "repo_type": "model", "revision": "abc"}
+
+
+# --- v2 generation: everything lives under ``v2/`` of the same repository (T28) ----------------
+
+
+@pytest.fixture
+def v2(tmp_project):
+    from tests.fixtures.reports_v2.builders import v2_config
+
+    return v2_config(tmp_project)
+
+
+def test_subfolder_is_empty_in_v1_and_the_generation_name_in_v2(tmp_project, v2):
+    assert hub.hub_subfolder(tmp_project) == ""
+    assert hub.hub_subfolder(v2) == "v2"
+
+
+def test_v2_publish_goes_to_the_v2_folder_and_leaves_the_root_card_alone(v2):
+    _fill(v2)
+    api = FakeApi()
+    files = publish_artifacts(v2, ["naive"], similarity=True, repo_id="o/m", push=True, api=api)
+    assert [name for name, _ in api.calls] == ["create_repo", "upload_folder", "upload_folder"]
+    models_upload, card_upload = api.calls[1][1], api.calls[2][1]
+    assert models_upload["path_in_repo"] == "v2"
+    assert models_upload["folder_path"] == str(v2.paths.models_dir)
+    assert models_upload["allow_patterns"] == ["naive/*", "similarity_index/*"]
+    assert (
+        card_upload["path_in_repo"] == "v2"
+    )  # the card lands at v2/README.md, never at /README.md
+    assert card_upload["allow_patterns"] == ["README.md"]
+    assert {f.relative_to(v2.paths.models_dir).as_posix() for f in files} == {
+        "naive/naive.json",
+        "similarity_index/index.json",
+    }
+
+
+def test_v1_publish_calls_are_unchanged_by_the_v2_support(tmp_project):
+    _fill(tmp_project)
+    api = FakeApi()
+    publish_artifacts(tmp_project, ["naive"], similarity=True, repo_id="o/m", push=True, api=api)
+    for _, call in api.calls[1:]:
+        assert "path_in_repo" not in call
+
+
+def test_v2_dry_run_never_imports_the_hub_client(v2, monkeypatch):
+    _fill(v2)
+    monkeypatch.setitem(sys.modules, "huggingface_hub", None)
+    files = publish_artifacts(v2, ["naive"], similarity=True, repo_id="o/m", push=False)
+    assert files and all(v2.paths.models_dir in f.parents for f in files)
+
+
+def test_v2_fetch_asks_for_the_v2_prefix_and_downloads_next_to_models_v2(v2):
+    seen: dict = {}
+    outcome = fetch_artifacts(
+        v2,
+        ["naive", "minilm_linear"],
+        similarity=True,
+        repo_id="o/models",
+        revision="abc123",
+        downloader=lambda **kw: seen.update(kw),
+    )
+    assert outcome.ok
+    assert seen["allow_patterns"] == ["v2/naive/*", "v2/minilm_linear/*", "v2/similarity_index/*"]
+    assert seen["local_dir"] == str(v2.paths.models_dir.parent)
+    assert "*/checkpoints/*" in seen["ignore_patterns"]
+
+
+def test_v2_model_card_uses_the_v2_metrics_and_cards(v2, tmp_project):
+    import json
+
+    metrics = v2.paths.metrics_dir / "naive.json"
+    metrics.parent.mkdir(parents=True)
+    metrics.write_text(
+        json.dumps(
+            {
+                "classification": {"micro_f1": 0.4321, "macro_f1": 0.3},
+                "ranking": {"precision_at_1": 0.2, "recall_at_3": 0.1},
+            }
+        ),
+        encoding="utf-8",
+    )
+    cards = v2.root / "docs" / "model_cards"
+    cards.mkdir(parents=True)
+    (cards / "naive_v2.md").write_text("# Naive v2\n\ncarte v2\n", encoding="utf-8")
+    (cards / "naive.md").write_text("# Naive v1\n\ncarte v1\n", encoding="utf-8")
+    card = build_model_card(v2, ["naive"], repo_id="o/m")
+    assert "0.432" in card and "carte v2" in card and "carte v1" not in card
+    assert "test récent" in card
+
+
+def _export_onnx(cfg) -> None:
+    folder = cfg.paths.models_dir / "minilm_linear" / "encoder" / "onnx"
+    folder.mkdir(parents=True)
+    for name in ("model.onnx", "onnx_encoder.json"):
+        (folder / name).write_bytes(b"x")
+
+
+def test_v2_onnx_publication_goes_to_the_v2_folder(v2):
+    _export_onnx(v2)
+    api = FakeApi()
+    api.upload_folder = lambda **kw: (
+        api.calls.append(("upload_folder", kw)) or type("Commit", (), {"oid": "f" * 40})
+    )
+    outcome = hub.publish_onnx(v2, repo_id="o/m", push=True, api=api)
+    [(_, call)] = api.calls
+    assert call["path_in_repo"] == "v2"
+    assert call["folder_path"] == str(v2.paths.models_dir)
+    assert outcome.commit_sha == "f" * 40
+
+
+def test_v2_onnx_files_are_prefixed_in_the_repository_only(v2, tmp_project):
+    local = hub.onnx_artifacts(v2)
+    assert hub.onnx_repo_files(v2) == [f"v2/{name}" for name in local]
+    assert hub.onnx_repo_files(tmp_project) == hub.onnx_artifacts(tmp_project)
+
+
+def test_the_v2_script_lists_only_models_v2_paths_in_its_dry_run(v2, monkeypatch, caplog):
+    import importlib.util
+
+    from tests.conftest import REPO_ROOT
+
+    _fill(v2)
+    monkeypatch.setenv("STACKTAGGER_CONFIG", str(v2.root / "configs" / "config_v2.yaml"))
+    monkeypatch.setitem(sys.modules, "huggingface_hub", None)  # a dry run never imports it
+    spec = importlib.util.spec_from_file_location(
+        "publish_models_hf_v2", REPO_ROOT / "scripts" / "publish_models_hf.py"
+    )
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+    with caplog.at_level(logging.INFO):
+        assert script.main([]) == 0
+    listed = [r.getMessage().strip() for r in caplog.records if r.getMessage().startswith("  ")]
+    assert listed and all(line.startswith("models/v2/") for line in listed)
+    assert not any("checkpoints" in line for line in listed)
