@@ -15,6 +15,7 @@ import hashlib
 import json
 import logging
 import math
+import os
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -356,7 +357,7 @@ def build_drift_report(
         "generated_at": generated_at,
         "git_commit": git_commit,
         "protocol": {
-            "recent_csv": str(cfg.paths.recent_csv.relative_to(cfg.root)),
+            "recent_csv": Path(os.path.relpath(cfg.paths.recent_csv, cfg.root)).as_posix(),
             "recent_csv_sha256": recent_csv_sha256,
             "label_space": "data/processed/labels.json, Top-30 v1, inchangé",
             "thresholds": "seuils par tag v1, non réajustés",
