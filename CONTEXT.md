@@ -15,7 +15,7 @@ Le texte court (15 à 150 caractères) qui résume une **Question**. C'est la se
 _Éviter_ : texte, body, phrase
 
 **Tag** :
-Un mot-clé attribué par l'auteur à une **Question** (de 1 à 5 par question, 682 distincts avec `null`, 681 sans). Il est écrit tel quel, ponctuation comprise (`c#`, `c++`, `.net`, `asp.net-mvc`).
+Un mot-clé attribué par l'auteur à une **Question** (de 1 à 5 par question, 682 distincts avec `null`, 681 sans, jeu historique). Il est écrit tel quel, ponctuation comprise (`c#`, `c++`, `.net`, `asp.net-mvc`).
 _Éviter_ : catégorie, mot-clé, classe
 
 **Position du tag** :
@@ -23,7 +23,7 @@ Le rang (0 à 4) d'un **Tag** dans la liste saisie par l'auteur. Il fixe l'ordre
 _Éviter_ : index, ordre
 
 **Tag `null`** :
-Un vrai **Tag** nommé littéralement « null » (4 **Questions**). C'est une valeur à conserver, pas une donnée manquante.
+Un vrai **Tag** nommé littéralement « null » (4 **Questions** du jeu historique). C'est une valeur à conserver, pas une donnée manquante.
 _Éviter_ : valeur manquante, NaN
 
 **Format long** :
@@ -34,6 +34,40 @@ _Éviter_ : format brut
 La forme de travail, avec une ligne par **Question** : `post_id`, **Titre**, liste ordonnée de ses **Tags**.
 _Éviter_ : table pivotée, dataset (trop vague)
 
+### Jeux de données et générations
+
+**Jeu historique** :
+`stackoverflow_posts.csv` (questions d'environ 2009, source `historical`). Tous les chiffres de ce glossaire qui ne précisent rien le concernent.
+_Éviter_ : jeu v1, ancien jeu
+
+**Jeu récent** :
+`stackoverflow_questions.csv` (source `recent`, identifiants `r-<n>`, `n` étant le rang de la ligne dans le fichier). Lecture seule, ouvert une seule fois pour mesurer la **Dérive**.
+_Éviter_ : nouveau jeu, jeu v2
+
+**Dérive** :
+La baisse de la **Métrique principale** d'un modèle entre son **Test** d'origine et le **Jeu récent**, à **Seuils par tag** inchangés.
+_Éviter_ : drift (en prose française), dégradation
+
+**Faux positif hors espace** :
+Une **Prédiction** non vide pour une **Question hors espace** du **Jeu récent**.
+_Éviter_ : fausse alerte
+
+**Génération** :
+`v1` (entraînée sur le **Jeu historique**) ou `v2` (**Jeu historique** et **Jeu récent**). On ne dit pas « version de modèle ».
+_Éviter_ : version, release
+
+**Test récent** :
+Le **Test** de la génération `v2`, formé uniquement de questions du **Jeu récent**.
+_Éviter_ : test v2 (ambigu avec la génération)
+
+**Test v1 (informatif, déjà consulté)** :
+Le **Test** de la génération `v1` quand il sert à évaluer un modèle `v2` : il a déjà été ouvert, son score est donné à titre d'information.
+_Éviter_ : test historique
+
+**Ouverture unique** :
+Le fait qu'un **Test** ne serve qu'à une seule exécution d'évaluation.
+_Éviter_ : test jeté
+
 ### Espace de labels
 
 **Espace de labels** :
@@ -41,7 +75,7 @@ La liste ordonnée des **Tags** que les modèles savent prédire : les 30 **Tags
 _Éviter_ : vocabulaire, classes, top-k (ambigu)
 
 **Top-30** :
-Le contenu de l'**Espace de labels**, c'est-à-dire les 30 **Tags** les plus fréquents (du plus fréquent, `c#`, aux moins fréquents, à 55 occurrences).
+Le contenu de l'**Espace de labels**, c'est-à-dire les 30 **Tags** les plus fréquents (du plus fréquent, `c#`, aux moins fréquents, à 55 occurrences, jeu historique).
 _Éviter_ : top-k (réservé au nombre de suggestions et aux métriques de classement)
 
 **Label** :
@@ -49,15 +83,15 @@ Un **Tag** qui appartient à l'**Espace de labels**. Les **Labels** d'une **Ques
 _Éviter_ : étiquette, cible
 
 **Tag rare** :
-Un **Tag** hors de l'**Espace de labels** (651 **Tags**). Il n'est jamais prédit.
+Un **Tag** hors de l'**Espace de labels** (651 **Tags** du jeu historique). Il n'est jamais prédit.
 _Éviter_ : tag de longue traîne, tag inconnu
 
 **Question étiquetée** :
-Une **Question** qui possède au moins un **Label** (3 573 **Questions**). Seules ces **Questions** servent à l'entraînement et à l'évaluation.
+Une **Question** qui possède au moins un **Label** (3 573 **Questions** du jeu historique). Seules ces **Questions** servent à l'entraînement et à l'évaluation.
 _Éviter_ : question valide, question filtrée
 
 **Question hors espace** :
-Une **Question** qui n'a que des **Tags rares** (1 036 **Questions**). Elle est exclue de l'entraînement et de l'évaluation, mais reste dans l'**Index de similarité**.
+Une **Question** qui n'a que des **Tags rares** (1 036 **Questions** du jeu historique). Elle est exclue de l'entraînement et de l'évaluation, mais reste dans l'**Index de similarité**.
 _Éviter_ : question rejetée, question non labellisée
 
 ### Découpage
@@ -133,7 +167,7 @@ _Éviter_ : benchmark, tableau de résultats
 ### Recherche
 
 **Index de similarité** :
-L'ensemble des **Titres** de toutes les **Questions** (4 609, **Questions hors espace** comprises), représentés de façon à pouvoir retrouver les plus proches d'un nouveau **Titre**.
+L'ensemble des **Titres** de toutes les **Questions** (4 609 du jeu historique, **Questions hors espace** comprises), représentés de façon à pouvoir retrouver les plus proches d'un nouveau **Titre**.
 _Éviter_ : base vectorielle, corpus
 
 **Question similaire** :
