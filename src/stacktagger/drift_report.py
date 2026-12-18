@@ -20,6 +20,12 @@ EDA_MARKER = "recent-dataset"
 EDA_HEADING = "5. Jeu récent (stackoverflow_questions.csv)"
 MISSING = "—"
 JSON_SOURCE = "reports/drift_recent.json"
+_GUARD_METHOD_FR = (
+    "Méthode : X = ceil(100 × √(h_v1² + h_récent²)) points de micro-F1 pour le modèle de "
+    "production, où h_v1 et h_récent sont les demi-largeurs des IC95 bootstrap du Test v1 et du "
+    "jeu récent (échantillons indépendants, même protocole). Une baisse plus grande dépasse le "
+    "bruit d'échantillonnage des deux mesures."
+)
 _GENERATED = "Généré par `make drift-report` depuis `reports/drift_recent.json`, ne pas éditer"
 
 
@@ -287,7 +293,7 @@ def _guard_lines(report: dict[str, Any]) -> list[str]:
     ]
     std = guard["seed_std_val_distilbert"]
     lines = [
-        guard["method"],
+        _GUARD_METHOD_FR,
         "",
         f"- Modèle de production : `{guard['model']}`.",
         f"- Demi-largeur de l'IC95 du Test v1 : {guard['half_width_v1']:.4f}.",
