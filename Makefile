@@ -1,7 +1,7 @@
 .DEFAULT_GOAL := help
 .PHONY: help setup setup-extra data train-baseline train-bert train-bert-resume index evaluate report val-summary experiments-summary error-analysis all mlflow serve app \
 	test test-slow cov lint format docker docker-down docker-logs export-onnx onnx-parity measure-render \
-	drift drift-report data-v2 train-baseline-v2 train-bert-v2 train-bert-v2-resume val-summary-v2 index-v2 evaluate-v2 report-v2 publish-v2 export-onnx-v2 onnx-parity-v2
+	drift drift-report drift-guard drift-notebook data-v2 train-baseline-v2 train-bert-v2 train-bert-v2-resume val-summary-v2 index-v2 evaluate-v2 report-v2 publish-v2 export-onnx-v2 onnx-parity-v2
 
 help: ## Liste les cibles disponibles
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-16s %s\n", $$1, $$2}'
@@ -52,6 +52,9 @@ drift: ## Mesure la dérive des modèles v1 sur le jeu récent (OUVERTURE UNIQUE
 
 drift-report: ## Régénère reports/drift_recent.md et le bloc de docs/EDA_FINDINGS.md depuis le JSON (T27)
 	uv run python -m stacktagger.drift_report
+
+drift-guard: ## Garde-fou de dérive du modèle servi : lit les JSON, ne réévalue rien ; code 1 si la baisse dépasse X (T29)
+	uv run python -m stacktagger.drift_guard
 
 data-v2: ## Construit data/processed/v2/ (dataset, labels, split avec négatifs) et reports/v2/split_v2.json (T28)
 	STACKTAGGER_CONFIG=configs/config_v2.yaml uv run python -m stacktagger.data.make_dataset_v2
