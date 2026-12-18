@@ -130,7 +130,7 @@ def write_figure(document: dict[str, Any], path: Path) -> None:
         )
         bottom.plot(thresholds, [p["out_of_space_rate"] for p in curve["points"]], marker="o")
     top.set_ylabel("micro-F1 (étiquetées)")
-    bottom.set_ylabel("faux positifs hors vocab.")
+    bottom.set_ylabel("faux positifs hors vocabulaire")
     bottom.set_xlabel("seuil global")
     top.legend()
     top.set_title(

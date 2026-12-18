@@ -438,7 +438,12 @@ def load_out_of_space(served: ServedReports) -> list[OutOfSpace]:
 
 
 THRESHOLD_CURVE_SCHEMA_VERSION = 1
-CURVE_COLUMNS = ["Modèle", "Seuil global", "micro-F1 Val (étiquetées)", "Faux positifs hors espace"]
+CURVE_COLUMNS = [
+    "Modèle",
+    "Seuil global",
+    "micro-F1 Val (étiquetées)",
+    "Faux positifs hors vocabulaire",
+]
 
 
 @dataclass(frozen=True)

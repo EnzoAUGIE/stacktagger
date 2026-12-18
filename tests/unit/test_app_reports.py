@@ -576,7 +576,7 @@ def test_the_curve_is_read_as_one_row_per_model_and_threshold(tmp_path):
         "Modèle": ["a", "a"],
         "Seuil global": [0.1, 0.2],
         "micro-F1 Val (étiquetées)": [0.5, 0.6],
-        "Faux positifs hors espace": [0.9, 0.8],
+        "Faux positifs hors vocabulaire": [0.9, 0.8],
     }
 
 

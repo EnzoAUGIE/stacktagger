@@ -2,7 +2,7 @@
   "schema_version": 1,
   "split": "val",
   "generation": "v2",
-  "generated_at": "2026-12-18T15:16:47Z",
+  "generated_at": "2026-12-18T15:29:31Z",
   "source": "models/<name> scored on the Val split, one global threshold for every tag",
   "grid": {
     "start": 0.05,

@@ -137,5 +137,5 @@ measure-render: ## Mesure les images Render (512 Mo, 0,1 CPU) vers reports/rende
 	docker build -f deploy/render/ui.Dockerfile -t stacktagger-render-ui:local .
 	uv run python scripts/measure_render.py
 
-threshold-curve-v2: ## Courbe micro-F1 / faux positifs hors espace vs seuil global, sur Val v2 UNIQUEMENT, vers reports/v2/ (#42)
+threshold-curve-v2: ## Courbe micro-F1 / faux positifs hors vocabulaire vs seuil global, sur Val v2 UNIQUEMENT, vers reports/v2/ (#42)
 	STACKTAGGER_CONFIG=configs/config_v2.yaml uv run python -m stacktagger.threshold_curve
