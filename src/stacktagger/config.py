@@ -43,6 +43,10 @@ class Paths(_Section):
     distilbert_experiments: Path
     distilbert_checkpoints: Path
     onnx_parity: Path
+    recent_csv: Path | None = None
+    drift_report: Path | None = None
+    drift_report_md: Path | None = None
+    eda_findings: Path | None = None
 
 
 class LabelsConfig(_Section):
@@ -150,6 +154,22 @@ class EncoderConfig(_Section):
     onnx: OnnxConfig
 
 
+class DriftConfig(_Section):
+    """Drift of the v1 models on the recent dataset (T27) and its regression guard."""
+
+    n_emerging_tags: int
+    max_micro_f1_drop_points: float | None
+    guarded_generation: Literal["v1", "v2"]
+
+    @model_validator(mode="after")
+    def _check_values(self) -> DriftConfig:
+        if self.n_emerging_tags < 1:
+            raise ValueError("drift.n_emerging_tags must be >= 1")
+        if self.max_micro_f1_drop_points is not None and self.max_micro_f1_drop_points <= 0:
+            raise ValueError("drift.max_micro_f1_drop_points must be > 0")
+        return self
+
+
 class Config(_Section):
     """Whole project configuration. ``models`` sections are validated by each model."""
 
@@ -164,6 +184,7 @@ class Config(_Section):
     mlflow: MlflowConfig
     search: SearchConfig
     encoder: EncoderConfig
+    drift: DriftConfig | None = None
     models: dict[str, dict[str, Any]]
 
 

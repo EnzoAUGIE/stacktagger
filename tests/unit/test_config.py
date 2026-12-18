@@ -158,3 +158,57 @@ def test_invalid_encoder_backend_in_the_environment_is_rejected(monkeypatch):
 def test_invalid_onnx_settings_are_rejected(tmp_path, override):
     with pytest.raises(ValueError):
         load_config(_write_config(tmp_path, **override))
+
+
+def test_recent_dataset_paths_are_resolved_under_the_root(tmp_path):
+    cfg = load_config(_write_project_config(tmp_path))
+    assert cfg.paths.recent_csv == tmp_path / "data/raw/stackoverflow_questions.csv"
+    assert cfg.paths.drift_report == tmp_path / "reports/drift_recent.json"
+    assert cfg.paths.drift_report_md == tmp_path / "reports/drift_recent.md"
+    assert cfg.paths.eda_findings == tmp_path / "docs/EDA_FINDINGS.md"
+
+
+def test_real_config_declares_the_drift_section():
+    drift = load_config(REAL_CONFIG).drift
+    assert drift is not None
+    assert drift.n_emerging_tags == 20
+    assert drift.max_micro_f1_drop_points is None
+    assert drift.guarded_generation == "v1"
+
+
+def _drift_override(**changes):
+    raw = yaml.safe_load(REAL_CONFIG.read_text())
+    return {**raw["drift"], **changes}
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"n_emerging_tags": 0},
+        {"max_micro_f1_drop_points": -1.0},
+        {"max_micro_f1_drop_points": 0},
+        {"guarded_generation": "v3"},
+    ],
+)
+def test_invalid_drift_settings_are_rejected(tmp_path, changes):
+    path = _write_project_config(tmp_path, drift=_drift_override(**changes))
+    with pytest.raises(ValidationError):
+        load_config(path)
+
+
+def test_positive_drift_threshold_is_accepted(tmp_path):
+    path = _write_project_config(tmp_path, drift=_drift_override(max_micro_f1_drop_points=3))
+    assert load_config(path).drift.max_micro_f1_drop_points == 3
+
+
+def test_config_without_drift_section_stays_valid(tmp_path):
+    raw = yaml.safe_load(REAL_CONFIG.read_text())
+    del raw["drift"]
+    for key in ("recent_csv", "drift_report", "drift_report_md", "eda_findings"):
+        del raw["paths"][key]
+    target = tmp_path / "configs" / "config.yaml"
+    target.parent.mkdir(parents=True)
+    target.write_text(yaml.safe_dump(raw))
+    cfg = load_config(target)
+    assert cfg.drift is None
+    assert cfg.paths.recent_csv is None
