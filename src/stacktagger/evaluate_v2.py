@@ -17,6 +17,7 @@ file: the recent CSV is never read here. There is no ``--force``: a second run i
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 from collections.abc import Callable
 from pathlib import Path
@@ -188,6 +189,8 @@ def evaluate_v2(cfg: Config, *, load: Callable[[str, Config], TagModel] = load_m
             results[path_v2]["classification"]["micro_f1"],
         )
 
+    for result in results.values():  # a serialisation error must not leave a partial opening
+        json.dumps(result)
     for path, result in results.items():  # written only once everything is computed
         write_metrics(result, path)
     return list(results)

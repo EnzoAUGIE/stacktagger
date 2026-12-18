@@ -178,6 +178,23 @@ def test_a_model_loading_error_prevents_any_test_read(v2, monkeypatch):
     assert not [p for p in _paths(v2) if p.exists()]
 
 
+def test_a_serialisation_error_late_in_the_run_writes_nothing(v2, monkeypatch):
+    real = module._recent_extra
+    calls = []
+
+    def flaky(*args, **kwargs):
+        calls.append(1)
+        extra = real(*args, **kwargs)
+        if len(calls) == len(available_models()) * 2:  # last model, v1 on the recent Test
+            extra["bad"] = object()
+        return extra
+
+    monkeypatch.setattr(module, "_recent_extra", flaky)
+    with pytest.raises(TypeError):
+        evaluate_v2(v2, load=_Loader())
+    assert not [p for p in _paths(v2) if p.exists()]
+
+
 def test_the_recent_csv_is_never_read(v2, monkeypatch):
     from stacktagger.data import recent
 
