@@ -47,6 +47,16 @@ DEFAULT_K = 5
 MAX_K = 20
 REFERENCE_MODEL = "distilbert"  # latency reference of the recommendation box
 FILE_ERROR_STATUSES = (413, 415, 422)  # the API writes a readable detail (limits included)
+CALIBRATED_LABEL = "Seuils calibrés (recommandé)"
+GLOBAL_LABEL = "Seuil global"
+THRESHOLD_MIN = 0.05
+THRESHOLD_MAX = 0.95
+THRESHOLD_STEP = 0.05
+THRESHOLD_DEFAULT = 0.5
+THRESHOLD_HELP = (
+    "Un seuil plus haut propose moins de tags et moins de faux positifs, mais fait manquer "
+    "plus de tags."
+)
 ALL_MODELS_LABEL = "Tous les modèles (comparaison)"
 DOCS_LABEL = "Documentation de l'API"
 DEFAULT_MODEL_LABEL = "modèle par défaut de l'API"
@@ -112,6 +122,34 @@ def render_sidebar(client: ApiClient) -> HealthStatus | None:
     return health
 
 
+def _threshold_controls(key: str) -> float | None:
+    """Mode radio and, in global mode only, the slider; ``None`` = calibrated per-tag thresholds."""
+    mode = st.radio(
+        "Seuils de décision",
+        [CALIBRATED_LABEL, GLOBAL_LABEL],
+        key=f"{key}_threshold_mode",
+        horizontal=True,
+    )
+    if mode != GLOBAL_LABEL:
+        return None
+    value = st.slider(
+        "Seuil global",
+        THRESHOLD_MIN,
+        THRESHOLD_MAX,
+        THRESHOLD_DEFAULT,
+        THRESHOLD_STEP,
+        key=f"{key}_threshold",
+    )
+    st.caption(THRESHOLD_HELP)
+    return round(float(value), 2)
+
+
+def _threshold_caption(mode: str, used: float | None) -> str | None:
+    if mode != "global" or used is None:
+        return None
+    return f"seuil global : {used:.2f} pour tous les tags"
+
+
 def _set_title(example: str) -> None:
     st.session_state["title"] = example
 
@@ -120,6 +158,9 @@ def _render_suggestion(suggestion: ModelSuggestion, recommended: bool) -> None:
     badge = " :green-badge[recommandé]" if recommended else ""
     st.markdown(f"#### {suggestion.model}{badge}")
     st.caption(f"latence : {suggestion.latency_ms:.1f} ms")
+    threshold_caption = _threshold_caption(suggestion.threshold_mode, suggestion.threshold_used)
+    if threshold_caption:
+        st.caption(threshold_caption)
     predicted = [t.tag for t in suggestion.tags if t.above_threshold]
     if predicted:
         st.markdown("**Prédiction : " + ", ".join(predicted) + "**")
@@ -164,14 +205,15 @@ def render_suggest_tab(client: ApiClient, recommended: str, health: HealthStatus
         key="suggest_model",
     )
     top_k = st.slider("Nombre de tags (top_k)", 1, MAX_TOP_K, DEFAULT_TOP_K, key="top_k")
+    threshold = _threshold_controls("suggest")
     if not st.button("Suggérer", type="primary", key="suggest"):
         return
     title = st.session_state.get("title", "")
     try:
         if model == ALL_MODELS_LABEL:
-            suggestions = client.compare(title, top_k)
+            suggestions = client.compare(title, top_k, threshold=threshold)
         else:
-            suggestions = [client.predict(title, top_k, model=model)]
+            suggestions = [client.predict(title, top_k, model=model, threshold=threshold)]
     except ApiUnavailableError as exc:
         st.error(str(exc))
         return
@@ -258,6 +300,7 @@ def render_file_tab(client: ApiClient, recommended: str, health: HealthStatus | 
         key="file_model",
     )
     top_k = st.slider("Nombre de tags (top_k)", 1, MAX_TOP_K, DEFAULT_TOP_K, key="file_top_k")
+    threshold = _threshold_controls("file")
     if st.button("Prédire", type="primary", key="predict_file"):
         st.session_state.pop(FILE_BATCH_KEY, None)
         if uploaded is None:
@@ -265,7 +308,11 @@ def render_file_tab(client: ApiClient, recommended: str, health: HealthStatus | 
         else:
             try:
                 st.session_state[FILE_BATCH_KEY] = client.predict_file(
-                    uploaded.name, uploaded.getvalue(), model=model, top_k=top_k
+                    uploaded.name,
+                    uploaded.getvalue(),
+                    model=model,
+                    top_k=top_k,
+                    threshold=threshold,
                 )
             except ApiUnavailableError as exc:
                 st.error(str(exc))
@@ -281,6 +328,9 @@ def render_file_tab(client: ApiClient, recommended: str, health: HealthStatus | 
         f"modèle : {batch.model} · {batch.n_titles} titres · latence du lot : "
         f"{batch.latency_ms:.1f} ms"
     )
+    threshold_caption = _threshold_caption(batch.threshold_mode, batch.threshold_used)
+    if threshold_caption:
+        st.caption(threshold_caption)
     st.dataframe(_batch_table(batch), hide_index=True)
     st.download_button(
         "Télécharger les résultats (CSV)",

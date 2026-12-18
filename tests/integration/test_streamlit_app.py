@@ -617,3 +617,103 @@ def test_unreadable_config_shows_an_error_in_the_comparison_tab(monkeypatch, rep
 
     assert not at.exception
     assert "configuration illisible" in _texts(at.error)
+
+
+# --- global threshold (issue #42) ----------------------------------------------------------------
+
+CALIBRATED_LABEL = "Seuils calibrés (recommandé)"
+GLOBAL_LABEL = "Seuil global"
+HELP_SENTENCE = "moins de tags et moins de faux positifs, mais fait manquer plus de tags"
+
+
+def _sliders(at: AppTest, key: str) -> list:
+    return [s for s in at.slider if s.key == key]
+
+
+@pytest.mark.parametrize("prefix", ["suggest", "file"])
+def test_threshold_mode_defaults_to_calibrated_and_hides_the_slider(monkeypatch, reports, prefix):
+    at = _app(monkeypatch, FakeSession.healthy(), reports)
+
+    radio = at.radio(key=f"{prefix}_threshold_mode")
+    assert list(radio.options) == [CALIBRATED_LABEL, GLOBAL_LABEL]
+    assert radio.value == CALIBRATED_LABEL
+    assert not _sliders(at, f"{prefix}_threshold")
+    assert not [c for c in at.caption if HELP_SENTENCE in str(c.value)]
+
+
+@pytest.mark.parametrize("prefix", ["suggest", "file"])
+def test_global_mode_shows_the_slider_and_the_help_sentence(monkeypatch, reports, prefix):
+    at = _app(monkeypatch, FakeSession.healthy(), reports)
+    at.radio(key=f"{prefix}_threshold_mode").set_value(GLOBAL_LABEL).run()
+
+    [slider] = _sliders(at, f"{prefix}_threshold")
+    assert (slider.min, slider.max, slider.step, slider.value) == (0.05, 0.95, 0.05, 0.5)
+    assert [c for c in at.caption if HELP_SENTENCE in str(c.value)]
+
+    at.radio(key=f"{prefix}_threshold_mode").set_value(CALIBRATED_LABEL).run()
+    assert not _sliders(at, f"{prefix}_threshold")
+
+
+def test_suggest_in_calibrated_mode_sends_no_threshold(monkeypatch, reports):
+    session = FakeSession.healthy()
+    at = _suggest_all(_app(monkeypatch, session, reports))
+
+    assert not at.exception
+    [call] = [c for c in session.calls if c.url.endswith("/predict/compare")]
+    assert "threshold" not in call.json
+
+
+def test_suggest_in_global_mode_sends_the_chosen_threshold(monkeypatch, reports):
+    session = FakeSession.healthy()
+    at = _app(monkeypatch, session, reports)
+    at.radio(key="suggest_threshold_mode").set_value(GLOBAL_LABEL).run()
+    at.slider(key="suggest_threshold").set_value(0.3).run()
+    at = _suggest_all(at)
+
+    assert not at.exception
+    [call] = [c for c in session.calls if c.url.endswith("/predict/compare")]
+    assert call.json["threshold"] == 0.3
+
+
+def test_suggest_one_model_in_global_mode_sends_the_threshold_to_predict(monkeypatch, reports):
+    session = FakeSession.healthy()
+    session.routes[("POST", "/predict")] = FakeResponse(
+        200,
+        {
+            "model": "minilm_linear",
+            "tags": [{"tag": "python", "score": 0.4, "above_threshold": True}],
+            "latency_ms": 1.0,
+            "threshold_mode": "global",
+            "threshold_used": 0.35,
+        },
+    )
+    at = _app(monkeypatch, session, reports)
+    at.radio(key="suggest_threshold_mode").set_value(GLOBAL_LABEL).run()
+    at.slider(key="suggest_threshold").set_value(0.35).run()
+    at = _suggest(at)
+
+    [call] = [c for c in session.calls if c.url.endswith("/predict")]
+    assert call.json["threshold"] == 0.35
+    assert [c for c in at.caption if "seuil global : 0.35" in str(c.value)]
+
+
+def test_file_tab_in_global_mode_sends_the_threshold_as_a_form_field(monkeypatch, reports):
+    session = FakeSession.healthy()
+    _with_upload(monkeypatch, FakeUpload("titles.csv", b"title\nParsing JSON\n"))
+    at = _app(monkeypatch, session, reports)
+    at.radio(key="file_threshold_mode").set_value(GLOBAL_LABEL).run()
+    at.slider(key="file_threshold").set_value(0.25).run()
+    at = _predict_file(at)
+
+    assert not at.exception
+    [call] = [c for c in session.calls if c.url.endswith("/predict/file")]
+    assert call.data["threshold"] == "0.25"
+
+
+def test_file_tab_in_calibrated_mode_sends_no_threshold(monkeypatch, reports):
+    session = FakeSession.healthy()
+    _with_upload(monkeypatch, FakeUpload("titles.csv", b"title\nParsing JSON\n"))
+    at = _predict_file(_app(monkeypatch, session, reports))
+
+    [call] = [c for c in session.calls if c.url.endswith("/predict/file")]
+    assert "threshold" not in call.data

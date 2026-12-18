@@ -79,6 +79,8 @@ class ModelSuggestion:
     model: str
     tags: list[TagSuggestion]
     latency_ms: float
+    threshold_mode: str = "calibrated"  # "calibrated" | "global"
+    threshold_used: float | None = None  # the global threshold applied; None when calibrated
 
 
 @dataclass(frozen=True)
@@ -101,6 +103,8 @@ class BatchSuggestion:
     n_titles: int
     predictions: list[TitleSuggestion]
     latency_ms: float
+    threshold_mode: str = "calibrated"
+    threshold_used: float | None = None
 
 
 @dataclass(frozen=True)
@@ -229,17 +233,28 @@ class ApiClient:
     def health(self) -> HealthStatus:
         return self._call("GET", "/health", None, TIMEOUT, _parse_health)
 
-    def compare(self, title: str, top_k: int) -> list[ModelSuggestion]:
-        body = {"title": title, "top_k": top_k}
+    def compare(
+        self, title: str, top_k: int, *, threshold: float | None = None
+    ) -> list[ModelSuggestion]:
+        """Suggestions of every loaded model; ``threshold`` is sent only when given (global mode)."""
+        body = _with_threshold({"title": title, "top_k": top_k}, threshold)
         return self._call("POST", "/predict/compare", body, TIMEOUT, _parse_compare)
 
-    def predict(self, title: str, top_k: int, *, model: str) -> ModelSuggestion:
-        """Suggestion of one model through ``/predict``."""
-        body = {"title": title, "model": model, "top_k": top_k}
+    def predict(
+        self, title: str, top_k: int, *, model: str, threshold: float | None = None
+    ) -> ModelSuggestion:
+        """Suggestion of one model through ``/predict`` (``threshold``: global mode only)."""
+        body = _with_threshold({"title": title, "model": model, "top_k": top_k}, threshold)
         return self._call("POST", "/predict", body, TIMEOUT, _parse_prediction)
 
     def predict_file(
-        self, filename: str, content: bytes, *, model: str | None, top_k: int
+        self,
+        filename: str,
+        content: bytes,
+        *,
+        model: str | None,
+        top_k: int,
+        threshold: float | None = None,
     ) -> BatchSuggestion:
         """Upload a ``.csv`` / ``.txt`` file of titles to ``/predict/file``.
 
@@ -254,6 +269,8 @@ class ApiClient:
         form = {"top_k": str(top_k)}
         if model is not None:
             form["model"] = model
+        if threshold is not None:
+            form["threshold"] = str(threshold)
         try:
             return self._call(
                 "POST",
@@ -274,6 +291,16 @@ class ApiClient:
         return self._call("POST", "/similar", body, TIMEOUT, _parse_similar)
 
 
+def _with_threshold(body: dict[str, Any], threshold: float | None) -> dict[str, Any]:
+    """Add ``threshold`` to a request body only in global mode (absent = calibrated)."""
+    return body if threshold is None else {**body, "threshold": threshold}
+
+
+def _threshold_used(payload: dict[str, Any]) -> float | None:
+    value = payload.get("threshold_used")
+    return None if value is None else float(value)
+
+
 def _parse_health(payload: dict[str, Any]) -> HealthStatus:
     return HealthStatus(
         status=str(payload["status"]),
@@ -292,6 +319,8 @@ def _parse_prediction(prediction: dict[str, Any]) -> ModelSuggestion:
             for t in prediction["tags"]
         ],
         latency_ms=float(prediction["latency_ms"]),
+        threshold_mode=str(prediction.get("threshold_mode", "calibrated")),
+        threshold_used=_threshold_used(prediction),
     )
 
 
@@ -315,6 +344,8 @@ def _parse_batch(payload: dict[str, Any]) -> BatchSuggestion:
             for p in payload["predictions"]
         ],
         latency_ms=float(payload["latency_ms"]),
+        threshold_mode=str(payload.get("threshold_mode", "calibrated")),
+        threshold_used=_threshold_used(payload),
     )
 
 

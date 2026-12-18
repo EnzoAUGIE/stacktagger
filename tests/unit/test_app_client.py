@@ -380,3 +380,56 @@ def test_predict_posts_the_model_to_predict_and_parses_one_suggestion():
     assert session.calls[-1].json == {"title": "How to parse JSON?", "model": "naive", "top_k": 2}
     assert suggestion.model == "naive" and suggestion.latency_ms == 0.75
     assert [t.tag for t in suggestion.tags] == ["java"]
+
+
+# --- global threshold (issue #42) ----------------------------------------------------------------
+
+GLOBAL_PREDICTION = {
+    "model": "minilm_linear",
+    "tags": [{"tag": "python", "score": 0.4, "above_threshold": True}],
+    "latency_ms": 1.5,
+    "threshold_mode": "global",
+    "threshold_used": 0.3,
+}
+
+
+def test_calibrated_calls_send_no_threshold_at_all():
+    session = FakeSession.healthy()
+    session.routes[("POST", "/predict")] = FakeResponse(200, GLOBAL_PREDICTION)
+    client = _client(session)
+
+    client.compare("a title", 2)
+    client.predict("a title", 2, model="minilm_linear")
+    client.predict_file("t.txt", b"abc", model=None, top_k=2)
+
+    compare, predict, upload = session.calls
+    assert "threshold" not in compare.json
+    assert "threshold" not in predict.json
+    assert "threshold" not in upload.data
+
+
+def test_global_threshold_is_sent_by_compare_predict_and_predict_file():
+    session = FakeSession.healthy()
+    session.routes[("POST", "/predict")] = FakeResponse(200, GLOBAL_PREDICTION)
+    client = _client(session)
+
+    client.compare("a title", 2, threshold=0.3)
+    client.predict("a title", 2, model="minilm_linear", threshold=0.3)
+    client.predict_file("t.txt", b"abc", model=None, top_k=2, threshold=0.3)
+
+    compare, predict, upload = session.calls
+    assert compare.json == {"title": "a title", "top_k": 2, "threshold": 0.3}
+    assert predict.json["threshold"] == 0.3
+    assert upload.data == {"top_k": "2", "threshold": "0.3"}
+
+
+def test_the_threshold_mode_of_the_answer_is_parsed():
+    session = FakeSession.healthy()
+    session.routes[("POST", "/predict")] = FakeResponse(200, GLOBAL_PREDICTION)
+    client = _client(session)
+
+    global_ = client.predict("a title", 2, model="minilm_linear", threshold=0.3)
+    calibrated = client.compare("a title", 2)[0]
+
+    assert (global_.threshold_mode, global_.threshold_used) == ("global", 0.3)
+    assert (calibrated.threshold_mode, calibrated.threshold_used) == ("calibrated", None)
